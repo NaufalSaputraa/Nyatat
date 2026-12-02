@@ -1,0 +1,15 @@
+# Rust / Cargo
+target/
+src-tauri/gen/schemas/
+
+# Node / Frontend
+node_modules/
+dist/
+
+# Nyatat runtime / workspace artifacts
+.nyatat/
+.superpowers/
+
+# OS / Editor
+.DS_Store
+Thumbs.db

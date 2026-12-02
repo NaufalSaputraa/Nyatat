@@ -3,6 +3,8 @@
 pub mod error;
 pub mod fs_ops;
 pub mod models;
+pub mod parser;
+pub mod smart_input;
 
 /// Returns the crate version string.
 pub fn core_version() -> &'static str {

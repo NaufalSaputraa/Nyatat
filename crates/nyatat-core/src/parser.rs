@@ -399,6 +399,30 @@ fn non_code_ranges(line: &str) -> Vec<(usize, usize)> {
     ranges
 }
 
+pub(crate) fn extract_inline_task_display(raw_text: &str) -> (String, Vec<String>) {
+    let mut tags = Vec::new();
+    let mut seen_tags = HashSet::new();
+    for cap in tag_regex().captures_iter(raw_text) {
+        if let Some(m) = cap.get(1) {
+            let tag = m.as_str().to_string();
+            if seen_tags.insert(tag.to_ascii_lowercase()) {
+                tags.push(tag);
+            }
+        }
+    }
+
+    // Strip serialized metadata tokens from human-readable title while keeping prose & tags.
+    let without_due = due_regex().replace_all(raw_text, " ");
+    let without_remind = remind_regex().replace_all(&without_due, " ");
+    let without_prio = priority_regex().replace_all(&without_remind, " ");
+    let clean_title = without_prio
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    (clean_title, tags)
+}
+
 fn parse_inline_task_line(line: &str, line_index: usize) -> Option<ParsedInlineTask> {
     let trimmed = line.trim_start();
     let (is_done, after_box) = if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
@@ -432,25 +456,7 @@ fn parse_inline_task_line(line: &str, line_index: usize) -> Option<ParsedInlineT
         }
     }
 
-    let mut tags = Vec::new();
-    let mut seen_tags = HashSet::new();
-    for cap in tag_regex().captures_iter(&raw_text) {
-        if let Some(m) = cap.get(1) {
-            let tag = m.as_str().to_string();
-            if seen_tags.insert(tag.to_ascii_lowercase()) {
-                tags.push(tag);
-            }
-        }
-    }
-
-    // Strip serialized metadata tokens from human-readable title while keeping prose & tags.
-    let without_due = due_regex().replace_all(&raw_text, " ");
-    let without_remind = remind_regex().replace_all(&without_due, " ");
-    let without_prio = priority_regex().replace_all(&without_remind, " ");
-    let clean_title = without_prio
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let (clean_title, tags) = extract_inline_task_display(&raw_text);
 
     Some(ParsedInlineTask {
         line_index,
@@ -824,7 +830,7 @@ pub fn flip_inline_task_line(
     Ok((lines.join("\n"), new_is_done))
 }
 
-fn strip_md_suffix_ci(s: &str) -> &str {
+pub(crate) fn strip_md_suffix_ci(s: &str) -> &str {
     let bytes = s.as_bytes();
     if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
         &s[..bytes.len() - 3]

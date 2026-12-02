@@ -1,5 +1,6 @@
 //! Core vault, indexing, and markdown domain logic for Nyatat.
 
+pub mod db;
 pub mod error;
 pub mod fs_ops;
 pub mod models;

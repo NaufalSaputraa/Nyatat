@@ -825,8 +825,9 @@ pub fn flip_inline_task_line(
 }
 
 fn strip_md_suffix_ci(s: &str) -> &str {
-    if s.len() >= 3 && s[s.len() - 3..].eq_ignore_ascii_case(".md") {
-        &s[..s.len() - 3]
+    let bytes = s.as_bytes();
+    if bytes.len() >= 3 && bytes[bytes.len() - 3..].eq_ignore_ascii_case(b".md") {
+        &s[..bytes.len() - 3]
     } else {
         s
     }
@@ -1106,5 +1107,17 @@ Intro linking [[Project Alpha#Scope|Alpha]]
         assert_eq!(parsed.body_markdown, md);
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].line_index, 3);
+    }
+
+    #[test]
+    fn test_wikilink_rewrite_handles_multibyte_utf8_and_emoji() {
+        let content = "Lihat [[Catatan 💡]], [[éé]], dan [[ab日本]] lalu [[Catatan 💡|Ide]].\n";
+        let (rewritten, count) =
+            rewrite_wikilinks_in_markdown(content, "Catatan 💡", "Catatan 💡.md", "Catatan Baru");
+        assert_eq!(count, 2);
+        assert_eq!(
+            rewritten,
+            "Lihat [[Catatan Baru]], [[éé]], dan [[ab日本]] lalu [[Catatan Baru|Ide]].\n"
+        );
     }
 }

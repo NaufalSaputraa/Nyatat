@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc};
 
 use crate::models::{Priority, SmartInputKind, SmartInputPreview};
 
@@ -12,7 +12,7 @@ fn capitalize_first(s: &str) -> String {
     }
 }
 
-fn parse_plus_days(token: &str) -> Option<i64> {
+fn parse_plus_days(token: &str) -> Option<u64> {
     let rest = token.strip_prefix('+')?;
     let digits = rest
         .strip_suffix('d')
@@ -20,7 +20,7 @@ fn parse_plus_days(token: &str) -> Option<i64> {
     if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    digits.parse::<i64>().ok()
+    digits.parse::<u64>().ok()
 }
 
 fn parse_hour_min_digits(token: &str) -> Option<(u32, u32, bool)> {
@@ -218,19 +218,25 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
             continue;
         }
         if matches!(lower.as_str(), "besok" | "tomorrow") {
-            parsed_date = Some(today + Duration::days(1));
+            if let Some(d) = today.checked_add_days(Days::new(1)) {
+                parsed_date = Some(d);
+            }
             i += 1;
             continue;
         }
         if lower == "lusa" {
-            parsed_date = Some(today + Duration::days(2));
+            if let Some(d) = today.checked_add_days(Days::new(2)) {
+                parsed_date = Some(d);
+            }
             i += 1;
             continue;
         }
         if let Some(days) = parse_plus_days(tok) {
-            parsed_date = Some(today + Duration::days(days));
-            i += 1;
-            continue;
+            if let Some(d) = today.checked_add_days(Days::new(days)) {
+                parsed_date = Some(d);
+                i += 1;
+                continue;
+            }
         }
         if tok.len() == 10 {
             if let Ok(d) = NaiveDate::parse_from_str(tok, "%Y-%m-%d") {
@@ -325,7 +331,7 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
         Some(time) => {
             let date = parsed_date.unwrap_or_else(|| {
                 if time <= now_local.time() {
-                    today + Duration::days(1)
+                    today.checked_add_days(Days::new(1)).unwrap_or(today)
                 } else {
                     today
                 }
@@ -442,5 +448,17 @@ mod tests {
         let hari_ini = parse_smart_input("check email hari ini 9am", now);
         assert_eq!(hari_ini.due_date.as_deref(), Some("2026-12-01"));
         assert_eq!(hari_ini.title, "Check email");
+    }
+
+    #[test]
+    fn test_smart_input_oversized_plus_days_does_not_panic() {
+        let now = Local.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+        let preview = parse_smart_input("check +999999999999d and +999999999999999999999d", now);
+        assert_eq!(preview.kind, SmartInputKind::Task);
+        assert_eq!(preview.due_date, None);
+        assert_eq!(
+            preview.title,
+            "Check +999999999999d and +999999999999999999999d"
+        );
     }
 }

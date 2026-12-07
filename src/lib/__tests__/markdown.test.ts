@@ -320,4 +320,74 @@ describe("markdown round-trip, NyatatImage, smart paste, and HTML sanitization",
     expect(findInlineTaskLineIndexInNote(noteWithFmAndFences, 1)).toBe(8);
     expect(findInlineTaskLineIndexInNote(noteWithFmAndFences, 2)).toBeNull();
   });
+
+  it("scenario_13_complex_markdown_with_image_and_wikilinks_2x_roundtrip", () => {
+    const complexMarkdown = [
+      "# Phase 2 Integration Spec",
+      "",
+      "## Checklist & References",
+      "",
+      "Review [[Proyek/Plan#Target|Rencana Q4]] and keep `[[NotALink]]` literal.",
+      "",
+      "<details>",
+      "<summary>Technical Details</summary>",
+      "",
+      "Markdown body with **bold** and inline code `const x = 1`.",
+      "",
+      "</details>",
+      "",
+      "- [ ] Verify wikilinks",
+      "- [x] Verify image portability",
+      "",
+      "| Component | State |",
+      "| --- | --- |",
+      "| Snapshots | Ready |",
+      "| Graph | Ready |",
+      "",
+      "```ts",
+      'const link = "[[FencedNotALink]]";',
+      "```",
+      "",
+      "![Architecture Diagram](../assets/img.png)",
+    ].join("\n");
+
+    const parsed1 = parseMarkdownToDoc(complexMarkdown);
+    const out1 = serializeDocToMarkdown(parsed1);
+
+    const parsed2 = parseMarkdownToDoc(out1);
+    const out2 = serializeDocToMarkdown(parsed2);
+
+    expect(out2).toBe(out1);
+    expect(out1).toContain("# Phase 2 Integration Spec");
+    expect(out1).toContain("<details>");
+    expect(out1).toContain("<summary>Technical Details</summary>");
+    expect(out1).toContain("- [ ] Verify wikilinks");
+    expect(out1).toContain("| Component");
+    expect(out1).toContain("```ts");
+    expect(out1).toContain("![Architecture Diagram](../assets/img.png)");
+    expect(out1).toContain("[[Proyek/Plan#Target|Rencana Q4]]");
+    expect(out1).toContain("`[[NotALink]]`");
+    expect(out1).not.toContain("nyatat-asset");
+
+    const ed1 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: complexMarkdown,
+      contentType: "markdown",
+    });
+    const edOut1 = ed1.getMarkdown();
+    ed1.destroy();
+
+    const ed2 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: edOut1,
+      contentType: "markdown",
+    });
+    const edOut2 = ed2.getMarkdown();
+    ed2.destroy();
+
+    expect(edOut2).toBe(edOut1);
+    expect(edOut2).toContain("![Architecture Diagram](../assets/img.png)");
+    expect(edOut2).toContain("[[Proyek/Plan#Target|Rencana Q4]]");
+    expect(edOut2).toContain("`[[NotALink]]`");
+  });
 });

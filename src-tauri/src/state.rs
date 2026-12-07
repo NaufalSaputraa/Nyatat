@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -15,12 +15,15 @@ use nyatat_core::parser::parse_note_content;
 use nyatat_core::snapshots::SnapshotStore;
 use serde::{Deserialize, Serialize};
 
+use crate::ai::AiConfigStored;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppConfig {
     pub last_workspace: Option<String>,
     pub minimize_to_tray: bool,
     pub language: Option<String>,
+    pub ai: AiConfigStored,
 }
 
 impl Default for AppConfig {
@@ -29,6 +32,7 @@ impl Default for AppConfig {
             last_workspace: None,
             minimize_to_tray: true,
             language: None,
+            ai: AiConfigStored::default(),
         }
     }
 }
@@ -180,6 +184,7 @@ pub struct AppState {
     pub app_config_root: PathBuf,
     pub minimize_to_tray: Arc<AtomicBool>,
     pub indexing_generation: Arc<AtomicU64>,
+    pub config_lock: Arc<Mutex<()>>,
 }
 
 impl AppState {
@@ -191,6 +196,7 @@ impl AppState {
             app_config_root,
             minimize_to_tray: Arc::new(AtomicBool::new(initial_cfg.minimize_to_tray)),
             indexing_generation: Arc::new(AtomicU64::new(0)),
+            config_lock: Arc::new(Mutex::new(())),
         }
     }
 
@@ -214,15 +220,39 @@ impl AppState {
     }
 
     pub fn load_app_config(&self) -> AppConfig {
+        let _guard = self.config_lock.lock().ok();
         read_app_config_file(&self.app_config_path())
     }
 
     pub fn save_app_config(&self, cfg: &AppConfig) -> Result<(), AppError> {
-        let json = serde_json::to_string_pretty(cfg)
-            .map_err(|e| AppError::ParseError(format!("Failed to serialize app.json: {e}")))?;
-        atomic_write_lf(&self.app_config_path(), &format!("{json}\n"))?;
-        Ok(())
+        let _guard = self
+            .config_lock
+            .lock()
+            .map_err(|_| AppError::IoError("App config lock poisoned".to_string()))?;
+        save_app_config_file(&self.app_config_path(), cfg)
     }
+
+    pub fn update_app_config<F>(&self, f: F) -> Result<AppConfig, AppError>
+    where
+        F: FnOnce(&mut AppConfig) -> Result<(), AppError>,
+    {
+        let _guard = self
+            .config_lock
+            .lock()
+            .map_err(|_| AppError::IoError("App config lock poisoned".to_string()))?;
+        let path = self.app_config_path();
+        let mut cfg = read_app_config_file(&path);
+        f(&mut cfg)?;
+        save_app_config_file(&path, &cfg)?;
+        Ok(cfg)
+    }
+}
+
+pub fn save_app_config_file(path: &Path, cfg: &AppConfig) -> Result<(), AppError> {
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| AppError::ParseError(format!("Failed to serialize app.json: {e}")))?;
+    atomic_write_lf(path, &format!("{json}\n"))?;
+    Ok(())
 }
 
 /// Executes blocking workspace/SQLite I/O off the Tokio async worker pool.

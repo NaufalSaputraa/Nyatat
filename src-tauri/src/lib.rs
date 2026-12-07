@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod commands;
 pub mod reminder;
 pub mod state;
@@ -296,6 +297,11 @@ pub fn run() {
             commands::snapshots::list_snapshots,
             commands::snapshots::diff_snapshot,
             commands::snapshots::restore_snapshot,
+            commands::ai::ai_get_config,
+            commands::ai::ai_save_config,
+            commands::ai::ai_stream_inline,
+            commands::ai::ai_ask_workspace,
+            commands::ai::ai_parse_smart_input,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyatat application");

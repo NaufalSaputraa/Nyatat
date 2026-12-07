@@ -282,13 +282,35 @@ export function onReminderDue(
 }
 
 export async function onCloseRequestedFlush(
-  flush: () => Promise<void>
+  shouldFlush: () => boolean,
+  flush: () => Promise<void>,
+  shouldMinimizeToTray: () => boolean
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {
     return () => {};
   }
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  return getCurrentWindow().onCloseRequested(async () => {
-    await flush();
+  const currentWindow = getCurrentWindow();
+  return currentWindow.onCloseRequested(async (event) => {
+    const needsFlush = shouldFlush();
+    const minimize = shouldMinimizeToTray();
+    if (needsFlush) {
+      event.preventDefault();
+      try {
+        await flush();
+      } catch {
+        // Best-effort flush before hiding or closing
+      }
+      if (minimize) {
+        await currentWindow.hide();
+      } else {
+        await currentWindow.destroy();
+      }
+      return;
+    }
+    if (minimize) {
+      event.preventDefault();
+      await currentWindow.hide();
+    }
   });
 }

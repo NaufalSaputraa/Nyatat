@@ -1,0 +1,285 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { App } from "../../../App";
+import { useEditorStore } from "../../../stores/editorStore";
+import { useTaskStore } from "../../../stores/taskStore";
+import { useWorkspaceStore } from "../../../stores/workspaceStore";
+import * as tauri from "../../../lib/tauri";
+import type { NoteDocument, SearchHit, SmartInputPreview } from "../../../types/ipc";
+import { SmartInputModal } from "../SmartInputModal";
+
+type CloseRequestedHandler = (event: {
+  preventDefault: () => void;
+  isPreventDefault: () => boolean;
+}) => Promise<void> | void;
+
+const mockHide = vi.fn().mockResolvedValue(undefined);
+const mockDestroy = vi.fn().mockResolvedValue(undefined);
+const mockClose = vi.fn().mockResolvedValue(undefined);
+let registeredCloseHandler: CloseRequestedHandler | null = null;
+const mockOnCloseRequested = vi.fn(async (handler: CloseRequestedHandler) => {
+  registeredCloseHandler = handler;
+  return () => {
+    if (registeredCloseHandler === handler) {
+      registeredCloseHandler = null;
+    }
+  };
+});
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: vi.fn(() => ({
+    onCloseRequested: mockOnCloseRequested,
+    hide: mockHide,
+    destroy: mockDestroy,
+    close: mockClose,
+  })),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn().mockResolvedValue(() => {}),
+}));
+
+vi.mock("../../../lib/tauri", async () => {
+  const actual = await vi.importActual<typeof import("../../../lib/tauri")>(
+    "../../../lib/tauri"
+  );
+  return {
+    ...actual,
+    getAppConfig: vi.fn(),
+    getWorkspaceTree: vi.fn().mockResolvedValue([]),
+    listAllTasks: vi.fn().mockResolvedValue([]),
+    parseSmartInput: vi.fn(),
+    smartCapture: vi.fn(),
+    searchNotes: vi.fn(),
+    saveNote: vi.fn(),
+    readNote: vi.fn(),
+    createNote: vi.fn(),
+    openDailyNote: vi.fn(),
+  };
+});
+
+function makeDoc(overrides: Partial<NoteDocument> = {}): NoteDocument {
+  return {
+    id: "note-1",
+    relPath: "Notes/Draft.md",
+    title: "Draft",
+    icon: null,
+    hasFrontmatter: false,
+    frontmatter: {},
+    bodyMarkdown: "Initial body",
+    rawContent: "Initial body",
+    contentHash: "HASH-1",
+    updatedAt: "2026-12-07T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("Task 9: SmartInputModal, Global Shortcuts, and onCloseRequested Flush", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    registeredCloseHandler = null;
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+
+    useEditorStore.getState().reset();
+    useTaskStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+    useWorkspaceStore.setState({
+      language: "en",
+      minimizeToTray: true,
+    });
+
+    vi.mocked(tauri.getAppConfig).mockResolvedValue({
+      lastWorkspace: null,
+      minimizeToTray: true,
+      language: "en",
+      workspaceConfig: null,
+    });
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  });
+
+  it("test_smart_input_renders_clickable_preview_chips_and_submits", async () => {
+    const parsedPreview: SmartInputPreview = {
+      kind: "reminder",
+      title: "Bayar kos",
+      dueDate: "2026-12-08",
+      reminderAt: "2026-12-08T02:00:00Z",
+      priority: "high",
+      tags: ["keuangan"],
+      targetFolder: "Tasks",
+    };
+
+    vi.mocked(tauri.parseSmartInput).mockResolvedValue(parsedPreview);
+    vi.mocked(tauri.smartCapture).mockResolvedValue({
+      createdPaths: ["Tasks/Bayar kos.md"],
+    });
+
+    const onClose = vi.fn();
+    render(<SmartInputModal isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, {
+      target: { value: "ingatkan bayar kos besok jam 09:00 !!! #keuangan" },
+    });
+
+    await waitFor(() =>
+      expect(tauri.parseSmartInput).toHaveBeenCalledWith(
+        "ingatkan bayar kos besok jam 09:00 !!! #keuangan"
+      )
+    );
+
+    const reminderChip = await screen.findByRole("button", { name: /reminder/i });
+    expect(reminderChip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /high/i })).toBeInTheDocument();
+    expect(screen.getByText("#keuangan")).toBeInTheDocument();
+
+    const taskChip = screen.getByRole("button", { name: /^task$/i });
+    fireEvent.click(taskChip);
+    expect(taskChip).toHaveAttribute("aria-pressed", "true");
+
+    const submitButton = screen.getByRole("button", { name: /capture|save|create/i });
+    fireEvent.click(submitButton);
+
+    await waitFor(() =>
+      expect(tauri.smartCapture).toHaveBeenCalledWith([
+        {
+          ...parsedPreview,
+          kind: "task",
+        },
+      ])
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(tauri.getWorkspaceTree).toHaveBeenCalled();
+    expect(tauri.listAllTasks).toHaveBeenCalled();
+  });
+
+  it("test_on_close_requested_flushes_dirty_editor", async () => {
+    let resolveSave!: (value: {
+      contentHash: string;
+      updatedAt: string;
+      id: string;
+    }) => void;
+    vi.mocked(tauri.saveNote).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        })
+    );
+
+    render(<App />);
+
+    await waitFor(() => expect(mockOnCloseRequested).toHaveBeenCalledTimes(1));
+    expect(registeredCloseHandler).not.toBeNull();
+
+    const doc = makeDoc();
+    act(() => {
+      useEditorStore.getState().setActiveDocument(doc);
+      useEditorStore.getState().scheduleSaveNote(doc.relPath, {
+        bodyMarkdown: "Unsaved changes before close",
+      });
+    });
+    expect(useEditorStore.getState().isDirty).toBe(true);
+
+    let prevented = false;
+    const closeEvent = {
+      preventDefault: () => {
+        prevented = true;
+      },
+      isPreventDefault: () => prevented,
+    };
+
+    let closePromise!: Promise<void>;
+    act(() => {
+      closePromise = Promise.resolve(registeredCloseHandler!(closeEvent));
+    });
+
+    expect(prevented).toBe(true);
+    expect(tauri.saveNote).toHaveBeenCalledWith(doc.relPath, "HASH-1", {
+      bodyMarkdown: "Unsaved changes before close",
+    });
+    expect(mockHide).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSave({
+        contentHash: "HASH-2",
+        updatedAt: "2026-12-07T01:00:00Z",
+        id: "note-1",
+      });
+      await closePromise;
+    });
+
+    expect(useEditorStore.getState().isDirty).toBe(false);
+    expect(mockHide).toHaveBeenCalledTimes(1);
+    expect(mockDestroy).not.toHaveBeenCalled();
+
+    // Also verify minimizeToTray=false destroys window cleanly after flush
+    vi.mocked(tauri.saveNote).mockResolvedValueOnce({
+      contentHash: "HASH-3",
+      updatedAt: "2026-12-07T01:05:00Z",
+      id: "note-1",
+    });
+    act(() => {
+      useWorkspaceStore.setState({ minimizeToTray: false });
+      useEditorStore.getState().scheduleSaveNote(doc.relPath, {
+        bodyMarkdown: "Unsaved before full exit",
+      });
+    });
+
+    let preventedExit = false;
+    await act(async () => {
+      await registeredCloseHandler!({
+        preventDefault: () => {
+          preventedExit = true;
+        },
+        isPreventDefault: () => preventedExit,
+      });
+    });
+    expect(preventedExit).toBe(true);
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens SmartInput via Ctrl+Shift+Space and Command Palette via Ctrl+K with XSS-safe snippets", async () => {
+    const hits: SearchHit[] = [
+      {
+        pageId: "p1",
+        relPath: "Notes/Security.md",
+        title: "Security Notes",
+        snippetTokens: [
+          { text: "Check ", highlight: false },
+          { text: "<script>alert(1)</script>", highlight: true },
+          { text: " handling", highlight: false },
+        ],
+        score: 1.0,
+      },
+    ];
+    vi.mocked(tauri.searchNotes).mockResolvedValue(hits);
+    vi.mocked(tauri.readNote).mockResolvedValue(
+      makeDoc({ relPath: "Notes/Security.md", title: "Security Notes" })
+    );
+
+    render(<App />);
+    await waitFor(() => expect(tauri.getAppConfig).toHaveBeenCalled());
+
+    fireEvent.keyDown(window, { key: " ", code: "Space", ctrlKey: true, shiftKey: true });
+    expect(
+      await screen.findByRole("dialog", { name: /smart input/i })
+    ).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /smart input/i })).not.toBeInTheDocument()
+    );
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const searchInput = await screen.findByRole("textbox", { name: /search/i });
+    fireEvent.change(searchInput, { target: { value: "script" } });
+
+    await waitFor(() =>
+      expect(tauri.searchNotes).toHaveBeenCalledWith("script", null, null, 30)
+    );
+    const markEl = await screen.findByText("<script>alert(1)</script>");
+    expect(markEl.tagName).toBe("MARK");
+  });
+});

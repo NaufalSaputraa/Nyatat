@@ -8,6 +8,7 @@ import {
   Monitor,
   Moon,
   PanelLeft,
+  Search,
   Sparkles,
   Sun,
   X,
@@ -19,6 +20,7 @@ import { useWorkspaceStore, type TabKind } from "../../stores/workspaceStore";
 
 interface TopBarProps {
   onOpenSmartInput?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 function TabIcon({ kind }: { kind: TabKind }) {
@@ -34,7 +36,10 @@ function TabIcon({ kind }: { kind: TabKind }) {
   }
 }
 
-export function TopBar({ onOpenSmartInput }: TopBarProps) {
+export function TopBar({
+  onOpenSmartInput,
+  onOpenCommandPalette,
+}: TopBarProps) {
   const {
     language,
     theme,
@@ -179,6 +184,31 @@ export function TopBar({ onOpenSmartInput }: TopBarProps) {
       </nav>
 
       <div className="flex shrink-0 items-center gap-1 pl-1">
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            aria-label={copy.topBar.searchLabel}
+            title={copy.topBar.searchLabel}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
+            <kbd
+              className="tabular-nums hidden rounded px-1 py-0.5 text-[10px] sm:inline-block"
+              style={{
+                backgroundColor: "var(--bg-sidebar)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              Ctrl+K
+            </kbd>
+          </button>
+        )}
+
         {onOpenSmartInput && (
           <button
             type="button"

@@ -3,7 +3,6 @@ import { Bell, CalendarDays, FolderOpen, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import {
-  onCloseRequestedFlush,
   onIndexProgress,
   onOpenToday,
   onReminderDue,
@@ -27,12 +26,14 @@ interface AppShellProps {
   renderMainTab?: (tab: WorkspaceTab) => ReactNode;
   renderSidePeek?: (relPath: string) => ReactNode;
   onOpenSmartInput?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 export function AppShell({
   renderMainTab,
   renderSidePeek,
   onOpenSmartInput,
+  onOpenCommandPalette,
 }: AppShellProps) {
   const {
     workspaceInfo,
@@ -93,9 +94,6 @@ export function AppShell({
             setDueReminder(payload);
           }
         }),
-        onCloseRequestedFlush(() =>
-          useEditorStore.getState().flushAllPendingSaves()
-        ),
       ]);
 
       if (disposed) {
@@ -111,21 +109,16 @@ export function AppShell({
 
     void boot();
 
-    const handleVisibilityOrUnload = () => {
+    const handleVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
         void useEditorStore.getState().flushAllPendingSaves();
       }
     };
-    const handleBeforeUnload = () => {
-      void useEditorStore.getState().flushAllPendingSaves();
-    };
-    document.addEventListener("visibilitychange", handleVisibilityOrUnload);
-    window.addEventListener("beforeunload", handleBeforeUnload);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       disposed = true;
-      document.removeEventListener("visibilitychange", handleVisibilityOrUnload);
-      window.removeEventListener("beforeunload", handleBeforeUnload);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       for (const unlisten of unlisteners) {
         unlisten();
       }
@@ -143,7 +136,7 @@ export function AppShell({
       } else if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
         event.preventDefault();
         toggleSidebar();
-      } else if (event.key === "Escape") {
+      } else if (event.key === "Escape" && !event.defaultPrevented) {
         if (useWorkspaceStore.getState().sidePeekRelPath) {
           event.preventDefault();
           closeSidePeek();
@@ -215,7 +208,10 @@ export function AppShell({
       )}
 
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <TopBar onOpenSmartInput={onOpenSmartInput} />
+        <TopBar
+          onOpenSmartInput={onOpenSmartInput}
+          onOpenCommandPalette={onOpenCommandPalette}
+        />
 
         {dueReminder && (
           <div

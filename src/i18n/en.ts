@@ -46,6 +46,7 @@ export const en = {
     closeTab: "Close tab",
     unsavedChanges: "Unsaved changes",
     quickCapture: "Smart Input",
+    searchLabel: "Search (Ctrl+K)",
     languageLabel: "Switch language",
     themeLight: "Theme: Light",
     themeDark: "Theme: Dark",
@@ -191,6 +192,37 @@ export const en = {
     itemsLabel: "items",
     toggleTaskDone: "Toggle task status",
   },
+  smartInput: {
+    title: "Smart Input",
+    subtitle: "Capture a task, reminder, or note with natural language",
+    inputLabel: "Smart Input text",
+    inputPlaceholder: "e.g. remind pay rent tomorrow 09:00 !!! #finance @Tasks",
+    kindLabel: "Kind",
+    kindTask: "Task",
+    kindReminder: "Reminder",
+    kindNote: "Note",
+    priorityLabel: "Priority",
+    priorityNone: "No priority",
+    dueDateLabel: "Due date",
+    reminderAtLabel: "Reminder",
+    noDate: "No date",
+    folderLabel: "Folder",
+    tagsLabel: "Tags",
+    addTagPlaceholder: "Add tag...",
+    clearDate: "Clear",
+    submit: "Capture",
+    submitting: "Saving...",
+    cancel: "Cancel",
+    emptyHint: "Tip: Use !/!!/!!! for priority, #tag for tags, @Folder for target folder, and besok/tomorrow/jam 09:00 for dates.",
+  },
+  commandPalette: {
+    title: "Search Notes",
+    inputLabel: "Search notes",
+    placeholder: "Search notes by title, content, or #tag...",
+    emptyPrompt: "Type to search across your workspace notes.",
+    noResults: "No matching notes found.",
+    close: "Close search",
+  },
 } as const;
 
 export interface Translations {
@@ -228,6 +260,7 @@ export interface Translations {
     closeTab: string;
     unsavedChanges: string;
     quickCapture: string;
+    searchLabel: string;
     languageLabel: string;
     themeLight: string;
     themeDark: string;
@@ -371,5 +404,36 @@ export interface Translations {
     statusDone: string;
     itemsLabel: string;
     toggleTaskDone: string;
+  };
+  smartInput: {
+    title: string;
+    subtitle: string;
+    inputLabel: string;
+    inputPlaceholder: string;
+    kindLabel: string;
+    kindTask: string;
+    kindReminder: string;
+    kindNote: string;
+    priorityLabel: string;
+    priorityNone: string;
+    dueDateLabel: string;
+    reminderAtLabel: string;
+    noDate: string;
+    folderLabel: string;
+    tagsLabel: string;
+    addTagPlaceholder: string;
+    clearDate: string;
+    submit: string;
+    submitting: string;
+    cancel: string;
+    emptyHint: string;
+  };
+  commandPalette: {
+    title: string;
+    inputLabel: string;
+    placeholder: string;
+    emptyPrompt: string;
+    noResults: string;
+    close: string;
   };
 }

@@ -48,6 +48,7 @@ export const en = {
     quickCapture: "Smart Input",
     searchLabel: "Search (Ctrl+K)",
     languageLabel: "Switch language",
+    askAi: "Ask AI",
     aiSettings: "AI Settings",
     themeLight: "Theme: Light",
     themeDark: "Theme: Dark",
@@ -160,6 +161,7 @@ export const en = {
     convertToTask: "Convert to Task",
     convertingToTask: "Converting...",
     historyButton: "Version history",
+    blockAi: "Ask AI",
   },
   views: {
     list: "List",
@@ -207,6 +209,7 @@ export const en = {
     convertToTask: "Convert to Task",
     convertingToTask: "Converting...",
     historyButton: "Version history",
+    blockAi: "Ask AI",
   },
   smartInput: {
     title: "Smart Input",
@@ -289,6 +292,51 @@ export const en = {
     savedMessage: "Settings saved.",
     close: "Close",
   },
+  inlineAi: {
+    title: "Inline AI",
+    triggerButton: "Ask AI",
+    promptLabel: "AI instruction",
+    promptPlaceholder: "Describe how to edit or generate text...",
+    generate: "Generate",
+    generating: "Generating...",
+    presets: {
+      summarize: "Summarize",
+      fixGrammar: "Fix grammar",
+      expand: "Expand",
+      actionItems: "Action items",
+    },
+    diffPreviewTitle: "Diff Preview",
+    beforeLabel: "Before",
+    proposedLabel: "Proposed",
+    apply: "Apply",
+    applying: "Applying...",
+    discard: "Discard",
+    close: "Close Inline AI",
+  },
+  askAi: {
+    title: "Ask AI",
+    close: "Close Ask AI",
+    contextLabel: "Context (opt-in)",
+    addActiveNote: "+ Active Note",
+    pickNote: "@Note",
+    pickFolder: "@Folder",
+    noNotesAvailable: "No notes available in workspace.",
+    noFoldersAvailable: "No folders available in workspace.",
+    noContextSelected:
+      "No notes attached. Add context above or enable Workspace Search.",
+    removeChip: "Remove context",
+    ragToggleLabel: "🔍 Search Entire Workspace (RAG)",
+    ragHintCloud:
+      "Off by default for cloud providers so notes stay private unless enabled.",
+    ragHintLocal: "Enabled by default in local mode.",
+    queryLabel: "Ask a question",
+    queryPlaceholder: "Ask about selected notes or your workspace...",
+    submit: "Ask",
+    streaming: "Thinking...",
+    emptyState:
+      "Select notes with + Active Note, @Note, or @Folder, then ask a question.",
+    clearHistory: "Clear",
+  },
 } as const;
 
 export interface Translations {
@@ -328,6 +376,7 @@ export interface Translations {
     quickCapture: string;
     searchLabel: string;
     languageLabel: string;
+    askAi: string;
     aiSettings: string;
     themeLight: string;
     themeDark: string;
@@ -439,6 +488,7 @@ export interface Translations {
     convertToTask: string;
     convertingToTask: string;
     historyButton: string;
+    blockAi: string;
   };
   views: {
     list: string;
@@ -486,6 +536,7 @@ export interface Translations {
     convertToTask: string;
     convertingToTask: string;
     historyButton: string;
+    blockAi: string;
   };
   smartInput: {
     title: string;
@@ -566,5 +617,47 @@ export interface Translations {
     saving: string;
     savedMessage: string;
     close: string;
+  };
+  inlineAi: {
+    title: string;
+    triggerButton: string;
+    promptLabel: string;
+    promptPlaceholder: string;
+    generate: string;
+    generating: string;
+    presets: {
+      summarize: string;
+      fixGrammar: string;
+      expand: string;
+      actionItems: string;
+    };
+    diffPreviewTitle: string;
+    beforeLabel: string;
+    proposedLabel: string;
+    apply: string;
+    applying: string;
+    discard: string;
+    close: string;
+  };
+  askAi: {
+    title: string;
+    close: string;
+    contextLabel: string;
+    addActiveNote: string;
+    pickNote: string;
+    pickFolder: string;
+    noNotesAvailable: string;
+    noFoldersAvailable: string;
+    noContextSelected: string;
+    removeChip: string;
+    ragToggleLabel: string;
+    ragHintCloud: string;
+    ragHintLocal: string;
+    queryLabel: string;
+    queryPlaceholder: string;
+    submit: string;
+    streaming: string;
+    emptyState: string;
+    clearHistory: string;
   };
 }

@@ -8,7 +8,7 @@ import {
   type SaveNoteOptions,
   updateNoteProperties,
 } from "../lib/tauri";
-import type { AppError, NoteDocument, SaveNoteResult } from "../types/ipc";
+import type { AppError, NoteDocument, SaveNoteResult, SnapshotReason } from "../types/ipc";
 
 export const SAVE_DEBOUNCE_MS = 800;
 
@@ -34,7 +34,14 @@ interface EditorState {
   reloadNoteFromDisk: (relPath: string) => Promise<NoteDocument>;
   setActiveDocument: (doc: NoteDocument) => void;
   scheduleSaveNote: (relPath: string, payload: SaveNoteOptions) => void;
-  flushPendingSave: (relPath: string) => Promise<SaveNoteResult | null>;
+  flushPendingSave: (
+    relPath: string,
+    snapshotReason?: SnapshotReason | null
+  ) => Promise<SaveNoteResult | null>;
+  saveNowWithReason: (
+    relPath: string,
+    payload: SaveNoteOptions
+  ) => Promise<SaveNoteResult | null>;
   flushAllPendingSaves: () => Promise<void>;
   updateProperties: (
     relPath: string,
@@ -259,10 +266,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     debounceTimers.set(relPath, timer);
   },
 
-  flushPendingSave: (relPath) => {
+  flushPendingSave: (relPath, snapshotReason) => {
     clearDebounceTimer(relPath);
-    const payload = pendingPayloads.get(relPath);
-    if (!payload) {
+    const pendingPayload = pendingPayloads.get(relPath);
+    if (!pendingPayload) {
       const inFlightSave = activeSavePromises.get(relPath);
       if (inFlightSave) {
         return inFlightSave;
@@ -273,6 +280,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       return Promise.resolve(null);
     }
+    const payload: SaveNoteOptions = snapshotReason
+      ? { ...pendingPayload, snapshotReason }
+      : pendingPayload;
     pendingPayloads.delete(relPath);
     const flushSeq = saveSeqMap.get(relPath) ?? bumpSaveSeq(relPath);
 
@@ -391,6 +401,51 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     );
 
     return savePromise;
+  },
+
+  saveNowWithReason: (relPath, payload) => {
+    const existingSession = get().documentsByPath[relPath];
+    if (!existingSession) {
+      return Promise.resolve(null);
+    }
+
+    clearDebounceTimer(relPath);
+    bumpSaveSeq(relPath);
+    const prevPending = pendingPayloads.get(relPath) ?? {};
+    const mergedPending: SaveNoteOptions = {
+      ...prevPending,
+      ...payload,
+    };
+    pendingPayloads.set(relPath, mergedPending);
+
+    set((state) => {
+      const session = state.documentsByPath[relPath];
+      if (!session) {
+        return state;
+      }
+      const nextDocs: Record<string, DocumentSession> = {
+        ...state.documentsByPath,
+        [relPath]: {
+          ...session,
+          pendingBodyMarkdown:
+            payload.bodyMarkdown !== undefined
+              ? payload.bodyMarkdown
+              : session.pendingBodyMarkdown,
+          pendingRawContent:
+            payload.rawContent !== undefined
+              ? payload.rawContent
+              : session.pendingRawContent,
+          isDirty: true,
+          error: null,
+        },
+      };
+      return {
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+
+    return get().flushPendingSave(relPath, payload.snapshotReason ?? undefined);
   },
 
   flushAllPendingSaves: async () => {

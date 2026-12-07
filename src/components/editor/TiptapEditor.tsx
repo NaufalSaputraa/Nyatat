@@ -9,6 +9,7 @@ import {
   GripVertical,
   History,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
   createNyatatExtensions,
   findInlineTaskLineIndexInNote,
   findMatchesInDoc,
+  parseMarkdownToDoc,
   sanitizeHtml,
   serializeEditorMarkdown,
 } from "../../lib/markdown";
@@ -37,11 +39,13 @@ import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { FileTreeNode } from "../../types/ipc";
 import { BacklinksPanel } from "./BacklinksPanel";
+import { InlineAIMenu } from "../ai/InlineAIMenu";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { PageHeader } from "./PageHeader";
 import { PropertiesPanel } from "./PropertiesPanel";
 import {
   SlashMenu,
+  buildAiSlashCommand,
   buildConvertToTaskSlashCommand,
   buildSlashCommands,
   filterSlashCommands,
@@ -284,6 +288,22 @@ export function TiptapEditor({
   const [isCursorOnTaskItem, setIsCursorOnTaskItem] = useState(false);
   const [convertingTask, setConvertingTask] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [selectionInfo, setSelectionInfo] = useState<{
+    from: number;
+    to: number;
+    text: string;
+  } | null>(null);
+  const [inlineAiState, setInlineAiState] = useState<{
+    isOpen: boolean;
+    selectionText: string;
+    range: { from: number; to: number };
+    position: { top: number; left: number };
+  }>({
+    isOpen: false,
+    selectionText: "",
+    range: { from: 0, to: 0 },
+    position: { top: 120, left: 80 },
+  });
 
   const [hoveredBlock, setHoveredBlock] = useState<{
     node: ProseMirrorNode | null;
@@ -419,8 +439,38 @@ export function TiptapEditor({
   const handleConvertInlineTaskRef = useRef(handleConvertInlineTask);
   handleConvertInlineTaskRef.current = handleConvertInlineTask;
 
+  const openInlineAiAt = useCallback(
+    (
+      activeEditor: Editor,
+      range: { from: number; to: number },
+      selectionText: string
+    ) => {
+      const position = resolveCaretCoords(activeEditor, range.to);
+      setInlineAiState({
+        isOpen: true,
+        selectionText,
+        range,
+        position,
+      });
+    },
+    []
+  );
+  const openInlineAiAtRef = useRef(openInlineAiAt);
+  openInlineAiAtRef.current = openInlineAiAt;
+
   const allSlashCommands = useMemo(() => {
-    const base = buildSlashCommands(copy);
+    const base = [
+      buildAiSlashCommand(copy, (cursorPos) => {
+        if (editorRef.current) {
+          openInlineAiAtRef.current(
+            editorRef.current,
+            { from: cursorPos, to: cursorPos },
+            ""
+          );
+        }
+      }),
+      ...buildSlashCommands(copy),
+    ];
     if (!isCursorOnTaskItem) {
       return base;
     }
@@ -449,10 +499,21 @@ export function TiptapEditor({
       setIsCursorOnTaskItem(activeEditor.isActive("taskItem"));
       const { selection } = activeEditor.state;
       if (!selection.empty) {
+        const selected = activeEditor.state.doc.textBetween(
+          selection.from,
+          selection.to,
+          "\n"
+        );
+        setSelectionInfo(
+          selected.trim().length > 0
+            ? { from: selection.from, to: selection.to, text: selected }
+            : null
+        );
         closeSlashMenu();
         closeWikiLinkMenu();
         return;
       }
+      setSelectionInfo(null);
       const { $from } = selection;
       if (
         $from.parent.type.spec.code ||
@@ -843,6 +904,10 @@ export function TiptapEditor({
     setIsCursorOnTaskItem(false);
     setAssetError(null);
     setHistoryOpen(false);
+    setSelectionInfo(null);
+    setInlineAiState((prev) =>
+      prev.isOpen ? { ...prev, isOpen: false } : prev
+    );
   }, [closeSlashMenu, closeWikiLinkMenu, relPath]);
 
   // Dismiss block actions menu on outside click or Escape
@@ -909,6 +974,8 @@ export function TiptapEditor({
         const latest = editor ? serializeEditorMarkdown(editor) : rawDraft;
         setRawDraft(latest);
         closeSlashMenu();
+        setSelectionInfo(null);
+        setInlineAiState((s) => (s.isOpen ? { ...s, isOpen: false } : s));
         return "raw";
       }
       if (editor) {
@@ -1100,6 +1167,48 @@ export function TiptapEditor({
     toggleBlockMenu(false);
   };
 
+  const handleApplyInlineAi = async (proposedText: string) => {
+    if (!editor || editor.isDestroyed) {
+      return;
+    }
+    const { range } = inlineAiState;
+    const clampedFrom = Math.max(
+      0,
+      Math.min(range.from, editor.state.doc.content.size)
+    );
+    const clampedTo = Math.max(
+      clampedFrom,
+      Math.min(range.to, editor.state.doc.content.size)
+    );
+
+    const parsed = parseMarkdownToDoc(proposedText);
+    const parsedContent = parsed.content ?? [];
+    const isSingleParagraph =
+      parsedContent.length === 1 && parsedContent[0]?.type === "paragraph";
+    const insertPayload =
+      isSingleParagraph && !proposedText.includes("\n")
+        ? parsedContent[0]?.content ?? proposedText
+        : parsedContent.length > 0
+          ? parsedContent
+          : proposedText;
+
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: clampedFrom, to: clampedTo }, insertPayload)
+      .run();
+
+    const updatedMarkdown = serializeEditorMarkdown(editor);
+    setRawDraft(updatedMarkdown);
+    setInlineAiState((prev) => ({ ...prev, isOpen: false }));
+    setSelectionInfo(null);
+
+    await useEditorStore.getState().saveNowWithReason(relPath, {
+      bodyMarkdown: updatedMarkdown,
+      snapshotReason: "pre_ai",
+    });
+  };
+
   if (!doc) {
     return (
       <p className="p-6 text-sm" style={{ color: "var(--text-secondary)" }}>
@@ -1124,6 +1233,28 @@ export function TiptapEditor({
       }`}
     >
       <div className="flex items-center justify-end gap-1.5">
+        {mode === "doc" && selectionInfo && editor && (
+          <button
+            type="button"
+            data-testid="inline-ai-selection-button"
+            onClick={() =>
+              openInlineAiAt(
+                editor,
+                { from: selectionInfo.from, to: selectionInfo.to },
+                selectionInfo.text
+              )
+            }
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{copy.inlineAi.triggerButton}</span>
+          </button>
+        )}
+
         {mode === "doc" && isCursorOnTaskItem && (
           <button
             type="button"
@@ -1544,6 +1675,17 @@ export function TiptapEditor({
               onSelect={(item) => executeWikiLinkSelect(editor, item)}
             />
           )}
+
+          <InlineAIMenu
+            isOpen={inlineAiState.isOpen}
+            selectionText={inlineAiState.selectionText}
+            noteRelPath={relPath}
+            position={inlineAiState.position}
+            onApply={handleApplyInlineAi}
+            onClose={() =>
+              setInlineAiState((prev) => ({ ...prev, isOpen: false }))
+            }
+          />
         </div>
       ) : (
         <textarea

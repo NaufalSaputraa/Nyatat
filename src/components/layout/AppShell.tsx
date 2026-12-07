@@ -13,6 +13,7 @@ import { useEditorStore } from "../../stores/editorStore";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore, type WorkspaceTab } from "../../stores/workspaceStore";
 import type { ReminderDuePayload } from "../../types/ipc";
+import { AskAIPanel } from "../ai/AskAIPanel";
 import { TiptapEditor } from "../editor/TiptapEditor";
 import { Sidebar } from "../sidebar/Sidebar";
 import { DailyNoteView } from "../views/DailyNoteView";
@@ -66,6 +67,7 @@ export function AppShell({
 
   const [manualPath, setManualPath] = useState("");
   const [dueReminder, setDueReminder] = useState<ReminderDuePayload | null>(null);
+  const [askAiOpen, setAskAiOpen] = useState(false);
 
   const copy = language === "id" ? id : en;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -214,6 +216,8 @@ export function AppShell({
           onOpenSmartInput={onOpenSmartInput}
           onOpenCommandPalette={onOpenCommandPalette}
           onOpenAiSettings={onOpenAiSettings}
+          askAiOpen={askAiOpen}
+          onToggleAskAi={() => setAskAiOpen((v) => !v)}
         />
 
         {dueReminder && (
@@ -402,6 +406,10 @@ export function AppShell({
 
       <ErrorBoundary label="Side Peek">
         <SidePeekDrawer renderContent={renderSidePeek} />
+      </ErrorBoundary>
+
+      <ErrorBoundary label="Ask AI" onReset={() => setAskAiOpen(false)}>
+        <AskAIPanel isOpen={askAiOpen} onClose={() => setAskAiOpen(false)} />
       </ErrorBoundary>
     </div>
   );

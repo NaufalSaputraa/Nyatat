@@ -11,6 +11,7 @@ import {
   Minus,
   Pilcrow,
   Quote,
+  Sparkles,
   Table2,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -135,6 +136,22 @@ export function buildConvertToTaskSlashCommand(
     run: (editor, range) => {
       editor.chain().focus().deleteRange(range).run();
       onConvert();
+    },
+  };
+}
+
+export function buildAiSlashCommand(
+  copy: Translations,
+  onOpenAi: (cursorPos: number) => void
+): SlashCommandItem {
+  return {
+    id: "ai",
+    label: copy.editor.blockAi,
+    keywords: ["ai", "ask", "assistant", "generate", "tanya", "bantu"],
+    icon: <Sparkles className="h-4 w-4" aria-hidden="true" />,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).run();
+      onOpenAi(editor.state.selection.from);
     },
   };
 }

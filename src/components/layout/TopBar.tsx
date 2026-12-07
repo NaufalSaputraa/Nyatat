@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   CalendarDays,
   CheckSquare,
   FileText,
@@ -23,6 +24,8 @@ interface TopBarProps {
   onOpenSmartInput?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenAiSettings?: () => void;
+  askAiOpen?: boolean;
+  onToggleAskAi?: () => void;
 }
 
 function TabIcon({ kind }: { kind: TabKind }) {
@@ -42,6 +45,8 @@ export function TopBar({
   onOpenSmartInput,
   onOpenCommandPalette,
   onOpenAiSettings,
+  askAiOpen = false,
+  onToggleAskAi,
 }: TopBarProps) {
   const {
     language,
@@ -260,6 +265,33 @@ export function TopBar({
         >
           <ThemeIcon className="h-4 w-4" aria-hidden="true" />
         </button>
+
+        {onToggleAskAi && (
+          <button
+            type="button"
+            onClick={onToggleAskAi}
+            aria-label={copy.topBar.askAi}
+            aria-pressed={askAiOpen}
+            title={copy.topBar.askAi}
+            data-testid="topbar-ask-ai-button"
+            className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={
+              askAiOpen
+                ? {
+                    borderColor: "var(--accent)",
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }
+                : {
+                    borderColor: "var(--border-subtle)",
+                    color: "var(--text-primary)",
+                  }
+            }
+          >
+            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{copy.topBar.askAi}</span>
+          </button>
+        )}
 
         {onOpenAiSettings && (
           <button

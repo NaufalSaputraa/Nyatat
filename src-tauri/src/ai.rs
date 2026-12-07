@@ -946,8 +946,8 @@ fn normalize_due_date(raw: Option<String>, now_local: DateTime<Local>) -> Option
             .checked_add_days(Days::new(2))
             .map(|d| d.format("%Y-%m-%d").to_string());
     }
-    if s.len() >= 10 {
-        if let Ok(d) = NaiveDate::parse_from_str(&s[..10], "%Y-%m-%d") {
+    if let Some(prefix) = s.get(..10) {
+        if let Ok(d) = NaiveDate::parse_from_str(prefix, "%Y-%m-%d") {
             return Some(d.format("%Y-%m-%d").to_string());
         }
     }
@@ -1356,6 +1356,22 @@ Hope this helps!"#;
                 "Expected ParseError for {invalid}, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_parse_tier2_json_handles_multibyte_utf8_due_date_without_panic() {
+        let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+        let payload = r#"[
+  {"kind": "task", "title": "En-dash date", "dueDate": "2026–12–08"},
+  {"kind": "task", "title": "Emoji mid-date", "dueDate": "2026-12-📅08"},
+  {"kind": "task", "title": "Leading emoji", "dueDate": "📅2026-12-08"}
+]"#;
+
+        let items = parse_tier2_json_response(payload, now).unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].due_date.as_deref(), Some("2026–12–08"));
+        assert_eq!(items[1].due_date.as_deref(), Some("2026-12-📅08"));
+        assert_eq!(items[2].due_date.as_deref(), Some("📅2026-12-08"));
     }
 
     #[test]

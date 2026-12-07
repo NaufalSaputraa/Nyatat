@@ -141,4 +141,60 @@ describe("Task 6: aiStore & AISettingsModal", () => {
       ).not.toBeInTheDocument()
     );
   });
+
+  it("disables all form controls while loading config and focuses endpoint once loaded", async () => {
+    let resolveLoad!: (cfg: AiConfig) => void;
+    vi.mocked(tauri.aiGetConfig).mockImplementationOnce(
+      () =>
+        new Promise<AiConfig>((resolve) => {
+          resolveLoad = resolve;
+        })
+    );
+
+    render(<AISettingsModal isOpen={true} onClose={vi.fn()} />);
+
+    const geminiBtn = screen.getByRole("button", { name: /^gemini$/i });
+    const openAiBtn = screen.getByRole("button", { name: /openai/i });
+    const ollamaBtn = screen.getByRole("button", { name: /ollama/i });
+    const endpointInput = screen.getByLabelText(/endpoint/i) as HTMLInputElement;
+    const modelInput = screen.getByLabelText(/model/i) as HTMLInputElement;
+    const apiKeyInput = screen.getByLabelText(/api key/i) as HTMLInputElement;
+    const localLock = screen.getByLabelText(/local-only lock/i) as HTMLInputElement;
+    const saveBtn = screen.getByRole("button", { name: /save/i });
+
+    expect(useAiStore.getState().isLoadingConfig).toBe(true);
+    expect(geminiBtn).toBeDisabled();
+    expect(openAiBtn).toBeDisabled();
+    expect(ollamaBtn).toBeDisabled();
+    expect(endpointInput).toBeDisabled();
+    expect(modelInput).toBeDisabled();
+    expect(apiKeyInput).toBeDisabled();
+    expect(localLock).toBeDisabled();
+    expect(saveBtn).toBeDisabled();
+    expect(document.activeElement).not.toBe(endpointInput);
+
+    resolveLoad({
+      provider: "openai",
+      endpointUrl: "https://api.openai.com",
+      model: "gpt-4o",
+      localOnlyLock: true,
+      hasApiKey: true,
+    });
+
+    await waitFor(() => {
+      expect(useAiStore.getState().isLoadingConfig).toBe(false);
+      expect(endpointInput).not.toBeDisabled();
+      expect(geminiBtn).not.toBeDisabled();
+      expect(apiKeyInput).not.toBeDisabled();
+      expect(localLock).not.toBeDisabled();
+      expect(saveBtn).not.toBeDisabled();
+      expect(endpointInput.value).toBe("https://api.openai.com");
+      expect(modelInput.value).toBe("gpt-4o");
+      expect(localLock.checked).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(endpointInput);
+    });
+  });
 });

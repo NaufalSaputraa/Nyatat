@@ -826,4 +826,113 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
       ).toBe(true);
     });
   });
+
+  it("VirtualAllTasksView flushes dirty editorStore saves before convertToTask and displays errors in an alert", async () => {
+    const inlineTask = makeTask({
+      kind: "inline",
+      pageId: "daily-1",
+      relPath: "Daily/2026-12-07.md",
+      pageTitle: "2026-12-07",
+      lineIndex: 0,
+      title: "Dirty inline task",
+      status: "To Do",
+      isDone: false,
+      contentHash: "DH1",
+    });
+
+    useEditorStore.getState().setActiveDocument(makeDailyDoc("2026-12-07"));
+    useEditorStore.getState().scheduleSaveNote("Daily/2026-12-07.md", {
+      bodyMarkdown: "- [ ] Dirty inline task",
+    });
+    useTaskStore.setState({ tasks: [inlineTask] });
+
+    const callOrder: string[] = [];
+    vi.mocked(tauri.saveNote).mockImplementationOnce(async () => {
+      callOrder.push("saveNote");
+      return {
+        contentHash: "DH_FLUSHED",
+        updatedAt: "2026-12-07T08:10:00Z",
+        id: "daily-1",
+      };
+    });
+
+    const createdTaskNote: NoteDocument = {
+      id: "task-dirty",
+      relPath: "Tasks/Dirty inline task.md",
+      title: "Dirty inline task",
+      icon: null,
+      hasFrontmatter: true,
+      frontmatter: { status: "To Do" },
+      bodyMarkdown: "",
+      rawContent: "---\nstatus: To Do\n---\n",
+      contentHash: "TH1",
+      updatedAt: "2026-12-07T09:00:00Z",
+    };
+
+    vi.mocked(tauri.convertToTask)
+      .mockImplementationOnce(async (_rel, _line, expectedHash) => {
+        callOrder.push(`convertToTask:${expectedHash}`);
+        return {
+          taskNote: createdTaskNote,
+          updatedSourceHash: "DH_CONVERTED",
+        };
+      });
+    vi.mocked(tauri.readNote).mockResolvedValueOnce({
+      ...makeDailyDoc("2026-12-07"),
+      bodyMarkdown: "- [ ] [[Dirty inline task]]",
+      contentHash: "DH_CONVERTED",
+    });
+
+    const { unmount } = render(React.createElement(VirtualAllTasksView));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /convert to task/i })
+    );
+
+    await waitFor(() => {
+      expect(callOrder).toEqual(["saveNote", "convertToTask:DH_FLUSHED"]);
+      expect(
+        useEditorStore.getState().documentsByPath["Daily/2026-12-07.md"]?.baseHash
+      ).toBe("DH_CONVERTED");
+      expect(
+        useEditorStore.getState().documentsByPath["Daily/2026-12-07.md"]?.isDirty
+      ).toBe(false);
+    });
+
+    unmount();
+
+    // Verify conversion failures render an accessible role="alert" banner with dismiss
+    const failTask = makeTask({
+      kind: "inline",
+      pageId: "daily-2",
+      relPath: "Daily/2026-12-08.md",
+      pageTitle: "2026-12-08",
+      lineIndex: 0,
+      title: "Broken inline task",
+      status: "To Do",
+      isDone: false,
+      contentHash: "DH_ERR",
+    });
+    useTaskStore.setState({ tasks: [failTask], error: null });
+    vi.mocked(tauri.convertToTask).mockRejectedValueOnce({
+      code: "CONFLICT_DETECTED",
+      message: "Source note changed on disk",
+    });
+
+    render(React.createElement(VirtualAllTasksView));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /convert to task/i })
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/CONFLICT_DETECTED/);
+    expect(alert).toHaveTextContent(/Source note changed on disk/);
+
+    fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(useTaskStore.getState().error).toBeNull();
+    });
+  });
 });

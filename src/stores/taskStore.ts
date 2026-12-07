@@ -78,6 +78,7 @@ interface TaskState {
   ) => Promise<void>;
   undoLastAction: () => Promise<void>;
   dismissToast: () => void;
+  clearError: () => void;
   reset: () => void;
 }
 
@@ -553,16 +554,58 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   convertInlineTaskToPage: (relPath, lineIndex, options) => {
     return enqueueTaskFileOp<ConvertToTaskResult | null>(relPath, async () => {
       const stateBefore = get();
-      const expectedHash =
-        options?.expectedHash ??
-        findCurrentHashForPath(stateBefore, relPath, lineIndex) ??
-        useEditorStore.getState().documentsByPath[relPath]?.baseHash ??
-        null;
-      if (expectedHash === null) {
+      const hasKnownHash =
+        options?.expectedHash !== undefined ||
+        findCurrentHashForPath(stateBefore, relPath, lineIndex) !== null ||
+        useEditorStore.getState().documentsByPath[relPath]?.baseHash !== undefined;
+      if (!hasKnownHash) {
         return null;
       }
 
       try {
+        const hadPendingOrSaving = Boolean(
+          useEditorStore.getState().documentsByPath[relPath]?.isDirty ||
+            useEditorStore.getState().documentsByPath[relPath]?.isSaving
+        );
+        const flushResult = await useEditorStore
+          .getState()
+          .flushPendingSave(relPath);
+        if (flushResult) {
+          set((state) => {
+            const nextTasks = propagateHashAndToggle(
+              state.tasks,
+              relPath,
+              flushResult.contentHash
+            );
+            const nextFolderMap: Record<string, TaskItem[]> = {};
+            for (const [folder, items] of Object.entries(
+              state.folderItemsByPath
+            )) {
+              nextFolderMap[folder] = propagateHashAndToggle(
+                items,
+                relPath,
+                flushResult.contentHash
+              );
+            }
+            return {
+              tasks: nextTasks,
+              folderItemsByPath: nextFolderMap,
+            };
+          });
+        }
+
+        const editorHashAfterFlush =
+          useEditorStore.getState().documentsByPath[relPath]?.baseHash ?? null;
+        const expectedHash =
+          flushResult?.contentHash ??
+          options?.expectedHash ??
+          (hadPendingOrSaving ? editorHashAfterFlush : null) ??
+          findCurrentHashForPath(get(), relPath, lineIndex) ??
+          editorHashAfterFlush;
+        if (expectedHash === null) {
+          return null;
+        }
+
         const result = await ipcConvertToTask(relPath, lineIndex, expectedHash);
         const newPageTask = taskItemFromNoteDocument(result.taskNote);
 
@@ -735,6 +778,10 @@ export const useTaskStore = create<TaskState>((set, get) => ({
   dismissToast: () => {
     clearToastTimer();
     set({ activeToast: null });
+  },
+
+  clearError: () => {
+    set({ error: null });
   },
 
   reset: () => {

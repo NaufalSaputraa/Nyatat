@@ -9,7 +9,7 @@ import type { NoteDocument } from "../../../types/ipc";
 import { PageHeader } from "../PageHeader";
 import { PropertiesPanel } from "../PropertiesPanel";
 import { SlashMenu, buildSlashCommands, filterSlashCommands } from "../SlashMenu";
-import { TiptapEditor } from "../TiptapEditor";
+import { TiptapEditor, findTaskItemInfoAtSelection } from "../TiptapEditor";
 import { BacklinksPanel } from "../BacklinksPanel";
 import { WikiLinkAutocomplete } from "../WikiLinkAutocomplete";
 import { useTaskStore } from "../../../stores/taskStore";
@@ -718,5 +718,77 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
           ?.pendingBodyMarkdown ?? "";
       expect(pending).toContain("[[Projects/BetaPlan]]");
     });
+  });
+
+  it("findTaskItemInfoAtSelection prioritizes hovered task block over cursor selection", async () => {
+    const noteBody = "- [ ] Task A\n\nSeparator paragraph\n\n- [ ] Task B";
+    const dailyDoc = makeDoc({
+      id: "daily-hover",
+      relPath: "Daily/HoverTest.md",
+      title: "HoverTest",
+      bodyMarkdown: noteBody,
+      rawContent: `---\ntitle: HoverTest\n---\n${noteBody}`,
+      contentHash: "DH1",
+    });
+    useEditorStore.getState().setActiveDocument(dailyDoc);
+
+    let capturedEditor: Editor | null = null;
+    render(
+      <TiptapEditor
+        relPath={dailyDoc.relPath}
+        onEditorReady={(ed) => {
+          capturedEditor = ed;
+        }}
+      />
+    );
+    await waitFor(() => expect(capturedEditor).not.toBeNull());
+
+    const taskLists: number[] = [];
+    const taskItems: number[] = [];
+    let paragraphPos = -1;
+    capturedEditor!.state.doc.descendants((node, pos) => {
+      if (node.type.name === "taskList") taskLists.push(pos);
+      if (node.type.name === "taskItem") taskItems.push(pos);
+      if (node.type.name === "paragraph" && node.textContent === "Separator paragraph") {
+        paragraphPos = pos;
+      }
+      return true;
+    });
+
+    expect(taskLists).toHaveLength(2);
+    expect(taskItems).toHaveLength(2);
+    expect(paragraphPos).toBeGreaterThanOrEqual(0);
+
+    // Place cursor inside Task A (ordinal 0)
+    act(() => {
+      capturedEditor!.commands.setTextSelection(taskItems[0] + 2);
+    });
+
+    // Without hovered block (or -1), resolves cursor Task A
+    expect(findTaskItemInfoAtSelection(capturedEditor!)).toEqual({
+      pos: taskItems[0],
+      ordinal: 0,
+    });
+    expect(findTaskItemInfoAtSelection(capturedEditor!, -1)).toEqual({
+      pos: taskItems[0],
+      ordinal: 0,
+    });
+
+    // Hovering Task B (via taskItem, taskList, or inner paragraph) resolves Task B (ordinal 1)
+    expect(findTaskItemInfoAtSelection(capturedEditor!, taskItems[1])).toEqual({
+      pos: taskItems[1],
+      ordinal: 1,
+    });
+    expect(findTaskItemInfoAtSelection(capturedEditor!, taskLists[1])).toEqual({
+      pos: taskItems[1],
+      ordinal: 1,
+    });
+    expect(findTaskItemInfoAtSelection(capturedEditor!, taskItems[1] + 2)).toEqual({
+      pos: taskItems[1],
+      ordinal: 1,
+    });
+
+    // Hovering an unrelated paragraph does not fall back to cursor Task A
+    expect(findTaskItemInfoAtSelection(capturedEditor!, paragraphPos)).toBeNull();
   });
 });

@@ -260,6 +260,65 @@ describe("editorStore per-note write serializer", () => {
     await useEditorStore.getState().flushPendingSave(relPath);
     expect(tauri.saveNote).toHaveBeenCalledTimes(2);
   });
+
+  it("does not carry snapshotReason from a failed saveNowWithReason onto retries or later autosaves", async () => {
+    const relPath = "Notes/PreAiRetry.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "Before AI"));
+
+    vi.mocked(tauri.saveNote)
+      .mockRejectedValueOnce({ code: "IO_ERROR", message: "Disk busy" })
+      .mockResolvedValueOnce({
+        contentHash: "H2",
+        updatedAt: "2026-12-07T00:06:00Z",
+        id: "note-1",
+      })
+      .mockRejectedValueOnce({ code: "IO_ERROR", message: "Disk busy again" })
+      .mockResolvedValueOnce({
+        contentHash: "H3",
+        updatedAt: "2026-12-07T00:07:00Z",
+        id: "note-1",
+      });
+
+    // 1. Explicit saveNowWithReason fails -> retry via flushPendingSave must NOT send snapshotReason
+    await expect(
+      useEditorStore.getState().saveNowWithReason(relPath, {
+        bodyMarkdown: "AI edit 1",
+        snapshotReason: "pre_ai",
+      })
+    ).rejects.toMatchObject({ code: "IO_ERROR" });
+
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(1, relPath, "H1", {
+      bodyMarkdown: "AI edit 1",
+      snapshotReason: "pre_ai",
+    });
+
+    await useEditorStore.getState().flushPendingSave(relPath);
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(2, relPath, "H1", {
+      bodyMarkdown: "AI edit 1",
+    });
+
+    // 2. Explicit saveNowWithReason fails -> subsequent normal scheduleSaveNote autosave must NOT send snapshotReason
+    await expect(
+      useEditorStore.getState().saveNowWithReason(relPath, {
+        bodyMarkdown: "AI edit 2",
+        snapshotReason: "pre_ai",
+      })
+    ).rejects.toMatchObject({ code: "IO_ERROR" });
+
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(3, relPath, "H2", {
+      bodyMarkdown: "AI edit 2",
+      snapshotReason: "pre_ai",
+    });
+
+    useEditorStore
+      .getState()
+      .scheduleSaveNote(relPath, { bodyMarkdown: "Normal manual edit" });
+    await vi.advanceTimersByTimeAsync(800);
+
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(4, relPath, "H2", {
+      bodyMarkdown: "Normal manual edit",
+    });
+  });
 });
 
 describe("taskStore sequential inline task queue", () => {

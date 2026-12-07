@@ -224,11 +224,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
 
     bumpSaveSeq(relPath);
-    const prevPending = pendingPayloads.get(relPath) ?? {};
+    const { snapshotReason: _prevSnapshotReason, ...prevPending } =
+      pendingPayloads.get(relPath) ?? {};
     const mergedPending: SaveNoteOptions = {
       ...prevPending,
       ...payload,
     };
+    if (mergedPending.snapshotReason === undefined) {
+      delete mergedPending.snapshotReason;
+    }
     pendingPayloads.set(relPath, mergedPending);
 
     set((state) => {
@@ -349,13 +353,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         return result;
       } catch (err) {
-        // Restore un-saved payload only when no newer save sequence has superseded this flush
+        // Restore un-saved payload only when no newer save sequence has superseded this flush;
+        // drop one-shot snapshotReason so failed saves do not leak onto subsequent autosaves.
+        const { snapshotReason: _droppedSnapshotReason, ...restorablePayload } =
+          payload;
         const latestSeq = saveSeqMap.get(relPath) ?? 0;
         if (flushSeq === latestSeq) {
           const newerPending = pendingPayloads.get(relPath);
           pendingPayloads.set(
             relPath,
-            newerPending ? { ...payload, ...newerPending } : payload
+            newerPending
+              ? { ...restorablePayload, ...newerPending }
+              : restorablePayload
           );
         }
 
@@ -411,10 +420,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     clearDebounceTimer(relPath);
     bumpSaveSeq(relPath);
-    const prevPending = pendingPayloads.get(relPath) ?? {};
+    const { snapshotReason, ...contentPayload } = payload;
+    const { snapshotReason: _prevSnapshotReason, ...prevPending } =
+      pendingPayloads.get(relPath) ?? {};
     const mergedPending: SaveNoteOptions = {
       ...prevPending,
-      ...payload,
+      ...contentPayload,
     };
     pendingPayloads.set(relPath, mergedPending);
 
@@ -445,7 +456,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     });
 
-    return get().flushPendingSave(relPath, payload.snapshotReason ?? undefined);
+    return get().flushPendingSave(relPath, snapshotReason ?? undefined);
   },
 
   flushAllPendingSaves: async () => {

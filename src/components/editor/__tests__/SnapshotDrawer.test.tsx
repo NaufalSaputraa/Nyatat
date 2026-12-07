@@ -316,4 +316,57 @@ describe("SnapshotDrawer", () => {
       );
     });
   });
+
+  it("uses --accent-hover on pre_ai badge and disables Restore when diffSnapshot fails", async () => {
+    const doc = makeDoc({ contentHash: "H1" });
+    useEditorStore.getState().setActiveDocument(doc);
+
+    vi.mocked(tauri.listSnapshots).mockResolvedValueOnce([
+      {
+        snapshotId: "snap-broken",
+        createdAt: "2026-12-07T09:50:00Z",
+        reason: "pre_ai",
+        sizeBytes: 256,
+      },
+      {
+        snapshotId: "snap-ok",
+        createdAt: "2026-12-07T09:40:00Z",
+        reason: "periodic",
+        sizeBytes: 256,
+      },
+    ]);
+    vi.mocked(tauri.diffSnapshot)
+      .mockRejectedValueOnce({
+        code: "IO_ERROR",
+        message: "Corrupt zstd snapshot frame",
+      })
+      .mockResolvedValueOnce({
+        snapshotId: "snap-ok",
+        lines: [{ kind: "equal", text: "Valid snapshot line" }],
+      });
+
+    render(<SnapshotDrawer isOpen relPath={doc.relPath} onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /Corrupt zstd snapshot frame/
+      );
+    });
+
+    const preAiBadge = screen.getByText("Before AI");
+    expect(preAiBadge.style.backgroundColor).toBe("var(--accent-soft)");
+    expect(preAiBadge.style.color).toBe("var(--accent-hover)");
+
+    const restoreBtn = screen.getByRole("button", { name: /^restore$/i });
+    expect(restoreBtn).toBeDisabled();
+    fireEvent.click(restoreBtn);
+    expect(tauri.restoreSnapshot).not.toHaveBeenCalled();
+
+    // Selecting a valid snapshot re-enables Restore once diff succeeds
+    fireEvent.click(screen.getByRole("button", { name: /Auto/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Valid snapshot line/)).toBeInTheDocument();
+      expect(restoreBtn).not.toBeDisabled();
+    });
+  });
 });

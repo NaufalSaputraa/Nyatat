@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowUpRight, Check, ChevronDown, ChevronRight, Plus, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  X,
+} from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { isTaskStatusDone } from "../../lib/taskUtils";
 import {
   createNote,
+  formatAppError,
   isTauriRuntime,
   updateNoteProperties as ipcUpdateNoteProperties,
 } from "../../lib/tauri";
@@ -82,6 +91,7 @@ export function VirtualAllTasksView({
 
   const tasks = useTaskStore((s) => s.tasks);
   const isLoading = useTaskStore((s) => s.isLoading);
+  const taskError = useTaskStore((s) => s.error);
   const activeToast = useTaskStore((s) => s.activeToast);
   const loadAllTasks = useTaskStore((s) => s.loadAllTasks);
   const bulkMarkDone = useTaskStore((s) => s.bulkMarkDone);
@@ -91,6 +101,7 @@ export function VirtualAllTasksView({
   );
   const undoLastAction = useTaskStore((s) => s.undoLastAction);
   const dismissToast = useTaskStore((s) => s.dismissToast);
+  const clearError = useTaskStore((s) => s.clearError);
 
   const copy = language === "id" ? id : en;
   const parentRef = useRef<HTMLDivElement>(null);
@@ -103,6 +114,9 @@ export function VirtualAllTasksView({
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const [convertingKey, setConvertingKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const displayError = actionError ?? taskError;
 
   const todayStr = getLocalIsoDate();
 
@@ -299,14 +313,20 @@ export function VirtualAllTasksView({
     if (!trimmed) return;
     setNewTaskTitle("");
     setShowNewTask(false);
-    const created = await createNote("Tasks", trimmed);
-    await ipcUpdateNoteProperties(
-      created.relPath,
-      { status: "To Do" },
-      created.contentHash
-    ).catch(() => undefined);
-    await loadAllTasks().catch(() => undefined);
-    await refreshTree().catch(() => undefined);
+    setActionError(null);
+    clearError();
+    try {
+      const created = await createNote("Tasks", trimmed);
+      await ipcUpdateNoteProperties(
+        created.relPath,
+        { status: "To Do" },
+        created.contentHash
+      ).catch(() => undefined);
+      await loadAllTasks().catch(() => undefined);
+      await refreshTree().catch(() => undefined);
+    } catch (err) {
+      setActionError(formatAppError(err));
+    }
   };
 
   const handleBulkDone = async () => {
@@ -425,6 +445,36 @@ export function VirtualAllTasksView({
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </form>
+      )}
+
+      {displayError && (
+        <div
+          role="alert"
+          data-testid="all-tasks-error"
+          className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+          style={{
+            borderColor: "var(--danger)",
+            backgroundColor: "var(--bg-card)",
+            color: "var(--danger)",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{displayError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setActionError(null);
+              clearError();
+            }}
+            aria-label={copy.status.dismiss}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={{ color: "var(--danger)" }}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {isLoading && tasks.length === 0 ? (
@@ -625,16 +675,22 @@ export function VirtualAllTasksView({
                         onClick={() => {
                           setFocusedKey(itemKey);
                           setConvertingKey(itemKey);
-                          void convertInlineTaskToPage(
-                            item.relPath,
-                            item.lineIndex!
-                          )
-                            .catch(() => undefined)
-                            .finally(() => {
+                          setActionError(null);
+                          clearError();
+                          void (async () => {
+                            try {
+                              await convertInlineTaskToPage(
+                                item.relPath,
+                                item.lineIndex!
+                              );
+                            } catch (err) {
+                              setActionError(formatAppError(err));
+                            } finally {
                               setConvertingKey((prev) =>
                                 prev === itemKey ? null : prev
                               );
-                            });
+                            }
+                          })();
                         }}
                         aria-label={`${copy.views.convertToTask}: ${item.title}`}
                         title={copy.views.convertToTask}

@@ -892,20 +892,60 @@ pub async fn complete_text(
     }
 }
 
-fn strip_markdown_code_fences(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if let Some(fence_start) = trimmed.find("```") {
-        let after_open = &trimmed[fence_start + 3..];
-        if let Some(nl_idx) = after_open.find('\n') {
-            let body = &after_open[nl_idx + 1..];
-            if let Some(close_idx) = body.rfind("```") {
-                return body[..close_idx].trim();
-            }
-            return body.trim();
+fn strip_leading_fence_lang(after_open: &str) -> &str {
+    let after_ws = after_open.trim_start_matches([' ', '\t']);
+    let tag_len = after_ws
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .unwrap_or(after_ws.len());
+    if tag_len > 0 {
+        let rest = &after_ws[tag_len..];
+        if rest.is_empty() || rest.starts_with([' ', '\t', '\r', '\n', '[', '{']) {
+            return rest;
         }
     }
+    after_ws
+}
 
-    trimmed
+fn strip_markdown_code_fences(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || serde_json::from_str::<Value>(trimmed).is_ok() {
+        return trimmed;
+    }
+
+    if trimmed.starts_with('[') || trimmed.starts_with('{') {
+        return trimmed;
+    }
+
+    let Some(fence_start) = trimmed.find("```") else {
+        return trimmed;
+    };
+
+    let after_open = &trimmed[fence_start + 3..];
+    let body = match after_open.find('\n') {
+        Some(nl_idx) => {
+            let first_line = &after_open[..nl_idx];
+            if first_line.contains('[') || first_line.contains('{') {
+                strip_leading_fence_lang(after_open)
+            } else {
+                &after_open[nl_idx + 1..]
+            }
+        }
+        None => strip_leading_fence_lang(after_open),
+    };
+
+    if let Some(close_idx) = body.rfind("```") {
+        let candidate = body[..close_idx].trim();
+        if serde_json::from_str::<Value>(candidate).is_ok() {
+            return candidate;
+        }
+        let whole_body = body.trim();
+        if serde_json::from_str::<Value>(whole_body).is_ok() {
+            return whole_body;
+        }
+        return candidate;
+    }
+
+    body.trim()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1372,6 +1412,55 @@ Hope this helps!"#;
         assert_eq!(items[0].due_date.as_deref(), Some("2026–12–08"));
         assert_eq!(items[1].due_date.as_deref(), Some("2026-12-📅08"));
         assert_eq!(items[2].due_date.as_deref(), Some("📅2026-12-08"));
+    }
+
+    #[test]
+    fn test_strip_markdown_code_fences_preserves_inner_backticks_and_strips_single_line() {
+        let now = Local.with_ymd_and_hms(2026, 12, 7, 10, 0, 0).unwrap();
+
+        // 1. Pretty-printed raw JSON whose title contains ``` must not be truncated
+        let pretty_with_backticks = r#"[
+  {
+    "kind": "note",
+    "title": "Document ```rust\nfn main() {}\n``` snippet",
+    "dueDate": null,
+    "reminderAt": null,
+    "priority": null,
+    "tags": ["docs"]
+  }
+]"#;
+        let pretty_items = parse_tier2_json_response(pretty_with_backticks, now).unwrap();
+        assert_eq!(pretty_items.len(), 1);
+        assert_eq!(pretty_items[0].kind, SmartInputKind::Note);
+        assert_eq!(
+            pretty_items[0].title,
+            "Document ```rust\nfn main() {}\n``` snippet"
+        );
+
+        // 2. Single-line fenced JSON variants
+        for single_line in [
+            r#"```json [{"kind":"task","title":"A"}]```"#,
+            r#"```[{"kind":"task","title":"A"}]```"#,
+            r#"```json[{"kind":"task","title":"A"}]```"#,
+        ] {
+            let items = parse_tier2_json_response(single_line, now).unwrap();
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].kind, SmartInputKind::Task);
+            assert_eq!(items[0].title, "A");
+        }
+
+        // 3. Fenced JSON whose title ALSO contains ```
+        let fenced_with_inner_backticks = r#"```json
+[
+  {
+    "kind": "note",
+    "title": "Use ```markdown``` fence"
+  }
+]
+```"#;
+        let fenced_items = parse_tier2_json_response(fenced_with_inner_backticks, now).unwrap();
+        assert_eq!(fenced_items.len(), 1);
+        assert_eq!(fenced_items[0].title, "Use ```markdown``` fence");
     }
 
     #[test]

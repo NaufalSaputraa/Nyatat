@@ -53,7 +53,7 @@ function getReasonBadgeStyle(reason: SnapshotReason): {
     case "pre_ai":
       return {
         backgroundColor: "var(--accent-soft)",
-        color: "var(--accent)",
+        color: "var(--accent-hover)",
       };
     case "pre_conflict":
     case "pre_delete":
@@ -131,6 +131,7 @@ export function SnapshotDrawer({
     async (targetRelPath: string, snapshotId: string) => {
       const seq = ++diffSeqRef.current;
       setSelectedId(snapshotId);
+      setDiff(null);
       setIsLoadingDiff(true);
       setError(null);
       setIsConflict(false);
@@ -206,7 +207,7 @@ export function SnapshotDrawer({
   }
 
   const handleRestore = async () => {
-    if (!selectedId || isRestoring) return;
+    if (!selectedId || !diff || isLoadingDiff || isRestoring) return;
     setIsRestoring(true);
     setError(null);
     setIsConflict(false);
@@ -486,7 +487,7 @@ export function SnapshotDrawer({
           </button>
           <button
             type="button"
-            disabled={!selectedId || isLoadingDiff || isRestoring}
+            disabled={!selectedId || !diff || isLoadingDiff || isRestoring}
             onClick={() => void handleRestore()}
             className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-opacity disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             style={{

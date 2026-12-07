@@ -118,25 +118,17 @@ function filterTreeCandidates(
     .slice(0, 12);
 }
 
-function findTaskItemInfoAtSelection(
+export function findTaskItemInfoAtSelection(
   editorInstance: Editor,
   fallbackPos?: number
 ): { pos: number; ordinal: number } | null {
   const { doc, selection } = editorInstance.state;
   let targetPos: number | null = null;
 
-  const { $from } = selection;
-  for (let d = $from.depth; d >= 0; d -= 1) {
-    if ($from.node(d).type.name === "taskItem") {
-      targetPos = $from.before(d);
-      break;
-    }
-  }
-
   if (
-    targetPos === null &&
     typeof fallbackPos === "number" &&
-    fallbackPos >= 0
+    fallbackPos >= 0 &&
+    fallbackPos <= doc.content.size
   ) {
     const nodeAtPos = doc.nodeAt(fallbackPos);
     if (nodeAtPos?.type.name === "taskItem") {
@@ -146,6 +138,24 @@ function findTaskItemInfoAtSelection(
       nodeAtPos.childCount > 0
     ) {
       targetPos = fallbackPos + 1;
+    } else {
+      const $pos = doc.resolve(fallbackPos);
+      for (let d = $pos.depth; d >= 0; d -= 1) {
+        if ($pos.node(d).type.name === "taskItem") {
+          targetPos = $pos.before(d);
+          break;
+        }
+      }
+    }
+  }
+
+  if (targetPos === null && (fallbackPos === undefined || fallbackPos < 0)) {
+    const { $from } = selection;
+    for (let d = $from.depth; d >= 0; d -= 1) {
+      if ($from.node(d).type.name === "taskItem") {
+        targetPos = $from.before(d);
+        break;
+      }
     }
   }
 
@@ -1192,21 +1202,31 @@ export function TiptapEditor({
           ? parsedContent
           : proposedText;
 
+    const prevDocSize = editor.state.doc.content.size;
     editor
       .chain()
       .focus()
       .insertContentAt({ from: clampedFrom, to: clampedTo }, insertPayload)
       .run();
+    const nextTo = Math.max(
+      clampedFrom,
+      clampedTo + (editor.state.doc.content.size - prevDocSize)
+    );
 
     const updatedMarkdown = serializeEditorMarkdown(editor);
     setRawDraft(updatedMarkdown);
-    setInlineAiState((prev) => ({ ...prev, isOpen: false }));
-    setSelectionInfo(null);
+    setInlineAiState((prev) => ({
+      ...prev,
+      range: { from: clampedFrom, to: nextTo },
+    }));
 
     await useEditorStore.getState().saveNowWithReason(relPath, {
       bodyMarkdown: updatedMarkdown,
       snapshotReason: "pre_ai",
     });
+
+    setInlineAiState((prev) => ({ ...prev, isOpen: false }));
+    setSelectionInfo(null);
   };
 
   if (!doc) {
@@ -1600,9 +1620,10 @@ export function TiptapEditor({
                       style={{ borderColor: "var(--border-subtle)" }}
                     />
 
-                    {(isCursorOnTaskItem ||
-                      hoveredBlock.node?.type.name === "taskItem" ||
-                      hoveredBlock.node?.type.name === "taskList") && (
+                    {(hoveredBlock.node
+                      ? hoveredBlock.node.type.name === "taskItem" ||
+                        hoveredBlock.node.type.name === "taskList"
+                      : isCursorOnTaskItem) && (
                       <button
                         type="button"
                         role="menuitem"

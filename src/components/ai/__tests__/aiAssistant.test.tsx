@@ -448,4 +448,67 @@ describe("Task 7: InlineAIMenu & AskAIPanel", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(/IGNORED_PATH/);
     });
   });
+
+  it("keeps InlineAIMenu open and surfaces save errors when saveNowWithReason fails", async () => {
+    const doc = makeDoc({ bodyMarkdown: "Original draft sentence." });
+    useEditorStore.getState().setActiveDocument(doc);
+
+    vi.mocked(tauri.aiStreamInline).mockImplementationOnce(async (params) => {
+      params.onEvent({ event: "delta", data: { text: "Revised sentence." } });
+      params.onEvent({ event: "done", data: { fullText: "Revised sentence." } });
+    });
+
+    vi.mocked(tauri.saveNote)
+      .mockRejectedValueOnce({
+        code: "IO_ERROR",
+        message: "Disk temporarily locked",
+      })
+      .mockResolvedValueOnce({
+        contentHash: "H2",
+        updatedAt: "2026-12-07T00:05:00Z",
+        id: "note-ai-1",
+      });
+
+    let capturedEditor: Editor | null = null;
+    const { container } = render(
+      <TiptapEditor
+        relPath={doc.relPath}
+        onEditorReady={(ed) => {
+          capturedEditor = ed;
+        }}
+      />
+    );
+    await waitFor(() => expect(capturedEditor).not.toBeNull());
+
+    act(() => {
+      const endPos = capturedEditor!.state.doc.content.size;
+      capturedEditor!.commands.setTextSelection({ from: 1, to: endPos - 1 });
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /ask ai/i }));
+    const promptInput = screen.getByLabelText(/ai instruction/i);
+    fireEvent.change(promptInput, { target: { value: "Polish" } });
+    fireEvent.click(screen.getByRole("button", { name: /^generate$/i }));
+
+    const applyBtn = await screen.findByRole("button", { name: /^apply$/i });
+    await waitFor(() => expect(applyBtn).not.toBeDisabled());
+    fireEvent.click(applyBtn);
+
+    // InlineAIMenu must stay open and show the save error via role="alert"
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-ai-menu")).toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        /IO_ERROR.*Disk temporarily locked/
+      );
+    });
+
+    // Retrying Apply succeeds and closes InlineAIMenu without mangling surrounding text
+    fireEvent.click(screen.getByRole("button", { name: /^apply$/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("inline-ai-menu")).not.toBeInTheDocument();
+      expect(container.querySelector(".ProseMirror")?.textContent).toBe(
+        "Revised sentence."
+      );
+    });
+  });
 });

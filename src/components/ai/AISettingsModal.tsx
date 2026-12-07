@@ -73,15 +73,20 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
       setLocalOnlyLock(loaded.localOnlyLock);
     });
 
-    const frame = requestAnimationFrame(() => {
-      endpointInputRef.current?.focus();
-    });
-
     return () => {
       active = false;
-      cancelAnimationFrame(frame);
     };
   }, [isOpen, loadConfig, clearError]);
+
+  useEffect(() => {
+    if (!isOpen || isLoadingConfig) return;
+    const frame = requestAnimationFrame(() => {
+      if (!useAiStore.getState().isLoadingConfig) {
+        endpointInputRef.current?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isOpen, isLoadingConfig]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -100,7 +105,10 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
     return null;
   }
 
+  const isFormDisabled = isLoadingConfig || isSavingConfig;
+
   const handleSelectPreset = (nextProvider: AiProvider) => {
+    if (isFormDisabled) return;
     const preset = AI_PROVIDER_PRESETS[nextProvider];
     setProvider(preset.provider);
     setEndpointUrl(preset.endpointUrl);
@@ -208,9 +216,10 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
                   <button
                     key={option.id}
                     type="button"
+                    disabled={isFormDisabled}
                     aria-pressed={active}
                     onClick={() => handleSelectPreset(option.id)}
-                    className="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                    className="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                     style={
                       active
                         ? {
@@ -245,14 +254,14 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
               ref={endpointInputRef}
               type="url"
               required
-              disabled={isLoadingConfig}
+              disabled={isFormDisabled}
               value={endpointUrl}
               onChange={(e) => {
                 setEndpointUrl(e.target.value);
                 setSavedNotice(false);
               }}
               placeholder={copy.aiSettings.endpointPlaceholder}
-              className="w-full rounded-lg border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              className="w-full rounded-lg border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               style={{
                 borderColor: "var(--border-strong)",
                 backgroundColor: "var(--bg-canvas)",
@@ -273,14 +282,14 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
               id="ai-settings-model"
               type="text"
               required
-              disabled={isLoadingConfig}
+              disabled={isFormDisabled}
               value={model}
               onChange={(e) => {
                 setModel(e.target.value);
                 setSavedNotice(false);
               }}
               placeholder={copy.aiSettings.modelPlaceholder}
-              className="w-full rounded-lg border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              className="w-full rounded-lg border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               style={{
                 borderColor: "var(--border-strong)",
                 backgroundColor: "var(--bg-canvas)",
@@ -302,13 +311,14 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
               id="ai-settings-apikey"
               type="password"
               autoComplete="off"
+              disabled={isFormDisabled}
               value={apiKey}
               onChange={(e) => {
                 setApiKey(e.target.value);
                 setSavedNotice(false);
               }}
               placeholder={copy.aiSettings.apiKeyPlaceholder}
-              className="w-full rounded-lg border px-3 py-2 text-xs focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              className="w-full rounded-lg border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               style={{
                 borderColor: "var(--border-strong)",
                 backgroundColor: "var(--bg-canvas)",
@@ -336,13 +346,14 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
               <input
                 id="ai-settings-local-lock"
                 type="checkbox"
+                disabled={isFormDisabled}
                 checked={localOnlyLock}
                 aria-describedby="ai-settings-local-lock-hint"
                 onChange={(e) => {
                   setLocalOnlyLock(e.target.checked);
                   setSavedNotice(false);
                 }}
-                className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               />
               <div className="space-y-0.5">
                 <label

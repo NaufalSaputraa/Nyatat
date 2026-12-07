@@ -751,13 +751,28 @@ function patchMarkdownManagerSecurity(manager: MarkdownManager): void {
 
 const NyatatMarkdown = Markdown.extend({
   onBeforeCreate(props) {
+    const initialContent = this.editor.options.content;
+    const shouldReparseMarkdown =
+      this.editor.options.contentType === "markdown" &&
+      typeof initialContent === "string";
+
+    if (shouldReparseMarkdown) {
+      this.editor.options.content = "";
+    }
+
     this.parent?.(props);
+
     if (this.storage.manager) {
       patchMarkdownManagerSecurity(this.storage.manager);
     }
     const origGetMarkdown = this.editor.getMarkdown;
     this.editor.getMarkdown = () =>
       normalizeSerializedMarkdown(origGetMarkdown());
+
+    if (shouldReparseMarkdown && this.editor.markdown) {
+      const json = this.editor.markdown.parse(initialContent);
+      this.editor.options.content = json.content?.length ? json : "";
+    }
   },
 });
 

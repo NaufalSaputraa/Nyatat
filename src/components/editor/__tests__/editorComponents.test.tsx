@@ -92,6 +92,38 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
     );
   });
 
+  it("PageHeader Escape reverts draft title and does NOT invoke renameNote on blur", async () => {
+    const doc = makeDoc();
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.renameNote).mockResolvedValueOnce({
+      newRelPath: "Projects/Cancelled Title.md",
+      updatedLinks: 0,
+    });
+
+    render(<PageHeader relPath={doc.relPath} title={doc.title} icon={doc.icon} />);
+
+    const titleInput = screen.getByRole("textbox", {
+      name: /untitled/i,
+    }) as HTMLInputElement;
+    act(() => {
+      titleInput.focus();
+    });
+    expect(document.activeElement).toBe(titleInput);
+
+    fireEvent.change(titleInput, { target: { value: "Cancelled Title" } });
+    expect(titleInput.value).toBe("Cancelled Title");
+
+    fireEvent.keyDown(titleInput, { key: "Escape" });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.activeElement).not.toBe(titleInput);
+    expect(titleInput.value).toBe("Alpha");
+    expect(tauri.renameNote).not.toHaveBeenCalled();
+  });
+
   it("PageHeader updates emoji icon via editorStore.updateProperties", async () => {
     const doc = makeDoc();
     useEditorStore.getState().setActiveDocument(doc);

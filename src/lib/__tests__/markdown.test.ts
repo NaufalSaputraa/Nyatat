@@ -189,4 +189,27 @@ describe("markdown round-trip, NyatatImage, smart paste, and HTML sanitization",
     expect(xssLinkMd).toContain("evil");
     expect(xssLinkMd).toContain("[safe](https://example.com)");
   });
+
+  it("sanitizes dangerous raw HTML on initial Editor mount with contentType markdown", () => {
+    const editor = new Editor({
+      extensions: createNyatatExtensions(),
+      content:
+        '<script>alert(1)</script>\n\n<iframe src="https://evil.example"></iframe>\n\n<img src="../assets/pic.png" onerror="alert(2)" />\n\n<a href="javascript:alert(3)">Click</a>\n\n<div onclick="alert(4)">Hello</div>',
+      contentType: "markdown",
+    });
+
+    try {
+      const html = editor.getHTML();
+      const md = editor.getMarkdown();
+      expect(html).not.toMatch(/<script/i);
+      expect(html).not.toMatch(/<iframe/i);
+      expect(html).not.toMatch(/\sonerror=/i);
+      expect(html).not.toMatch(/\sonclick=/i);
+      expect(html).not.toMatch(/javascript:/i);
+      expect(md).not.toContain("alert(");
+      expect(md).toBe("![](../assets/pic.png)\n\nClick\n\nHello");
+    } finally {
+      editor.destroy();
+    }
+  });
 });

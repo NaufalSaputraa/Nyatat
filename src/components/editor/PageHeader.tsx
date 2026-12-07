@@ -39,11 +39,13 @@ export function PageHeader({ relPath, title, icon }: PageHeaderProps) {
 
   const isRenamingRef = useRef(false);
   const lastCommittedTitleRef = useRef(title);
+  const skipNextBlurCommitRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setDraftTitle(title);
     lastCommittedTitleRef.current = title;
+    skipNextBlurCommitRef.current = false;
     setRenameError(null);
     setIconMenuOpen(false);
   }, [relPath, title]);
@@ -194,15 +196,29 @@ export function PageHeader({ relPath, title, icon }: PageHeaderProps) {
           ref={inputRef}
           type="text"
           value={draftTitle}
-          onChange={(e) => setDraftTitle(e.target.value)}
-          onBlur={() => void commitTitleRename()}
+          onFocus={() => {
+            skipNextBlurCommitRef.current = false;
+          }}
+          onChange={(e) => {
+            skipNextBlurCommitRef.current = false;
+            setDraftTitle(e.target.value);
+          }}
+          onBlur={() => {
+            if (skipNextBlurCommitRef.current) {
+              skipNextBlurCommitRef.current = false;
+              return;
+            }
+            void commitTitleRename();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
+              skipNextBlurCommitRef.current = false;
               void commitTitleRename();
               inputRef.current?.blur();
             } else if (e.key === "Escape") {
               e.preventDefault();
+              skipNextBlurCommitRef.current = true;
               setDraftTitle(lastCommittedTitleRef.current);
               inputRef.current?.blur();
             }

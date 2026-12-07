@@ -14,6 +14,7 @@
   --text-secondary: #78716C;
   --accent: #C2410C;
   --accent-hover: #9A3412;
+  --accent-fg: #FFFFFF;
   --accent-soft: rgba(194, 65, 12, 0.12);
   --danger: #B91C1C;
   --success: #15803D;
@@ -35,6 +36,7 @@
   --text-secondary: #8A8F98;
   --accent: #EA580C;
   --accent-hover: #F97316;
+  --accent-fg: #0D0E11;
   --accent-soft: rgba(234, 88, 12, 0.18);
   --danger: #F87171;
   --success: #4ADE80;

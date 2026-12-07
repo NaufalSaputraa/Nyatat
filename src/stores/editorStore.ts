@@ -45,6 +45,7 @@ interface EditorState {
 }
 
 const writeQueues = new Map<string, Promise<unknown>>();
+const activeSavePromises = new Map<string, Promise<SaveNoteResult | null>>();
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingPayloads = new Map<string, SaveNoteOptions>();
 
@@ -184,6 +185,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     clearDebounceTimer(relPath);
     const payload = pendingPayloads.get(relPath);
     if (!payload) {
+      const inFlightSave = activeSavePromises.get(relPath);
+      if (inFlightSave) {
+        return inFlightSave;
+      }
       const activeQueue = writeQueues.get(relPath);
       if (activeQueue) {
         return activeQueue.then(() => null);
@@ -192,7 +197,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     pendingPayloads.delete(relPath);
 
-    return enqueueWrite<SaveNoteResult | null>(relPath, async () => {
+    const savePromise = enqueueWrite<SaveNoteResult | null>(relPath, async () => {
       const current = get().documentsByPath[relPath];
       if (!current) {
         return null;
@@ -253,6 +258,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         return result;
       } catch (err) {
+        // Restore un-saved payload so subsequent flushPendingSave / flushAllPendingSaves retries do not drop edits
+        const newerPending = pendingPayloads.get(relPath);
+        pendingPayloads.set(
+          relPath,
+          newerPending ? { ...payload, ...newerPending } : payload
+        );
+
         const conflict =
           isAppError(err) && err.code === "CONFLICT_DETECTED"
             ? { diskHash: err.diskHash, diskContent: err.diskContent }
@@ -264,6 +276,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             ...state.documentsByPath,
             [relPath]: {
               ...s,
+              isDirty: true,
               isSaving: false,
               error: formatAppError(err),
               conflict,
@@ -277,6 +290,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         throw err;
       }
     });
+
+    activeSavePromises.set(relPath, savePromise);
+    savePromise.then(
+      () => {
+        if (activeSavePromises.get(relPath) === savePromise) {
+          activeSavePromises.delete(relPath);
+        }
+      },
+      () => {
+        if (activeSavePromises.get(relPath) === savePromise) {
+          activeSavePromises.delete(relPath);
+        }
+      }
+    );
+
+    return savePromise;
   },
 
   flushAllPendingSaves: async () => {
@@ -292,9 +321,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   updateProperties: (relPath, patch) => {
     // Synchronously flush/enqueue any pending debounced save before queueing property update
-    void get().flushPendingSave(relPath).catch(() => undefined);
+    const flushPromise = get().flushPendingSave(relPath);
+    flushPromise.catch(() => undefined);
 
     return enqueueWrite<SaveNoteResult | null>(relPath, async () => {
+      await flushPromise;
+
       let session = get().documentsByPath[relPath];
       if (!session) {
         const loaded = await readNote(relPath);
@@ -476,6 +508,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     debounceTimers.clear();
     pendingPayloads.clear();
+    activeSavePromises.clear();
     writeQueues.clear();
     set({
       activeRelPath: null,

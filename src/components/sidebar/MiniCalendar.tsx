@@ -239,14 +239,13 @@ export function MiniCalendar() {
                     ? "var(--accent-soft)"
                     : "transparent",
                 color: isSelected
-                  ? "#FFFFFF"
+                  ? "var(--accent-fg)"
                   : isToday
                     ? "var(--accent)"
                     : cell.inCurrentMonth
                       ? "var(--text-primary)"
                       : "var(--text-secondary)",
-                opacity: cell.inCurrentMonth || isSelected || isToday ? 1 : 0.45,
-                fontWeight: isToday || isSelected ? 600 : 400,
+                fontWeight: isToday || isSelected ? 600 : cell.inCurrentMonth ? 500 : 400,
               }}
             >
               <span>{cell.day}</span>
@@ -255,7 +254,7 @@ export function MiniCalendar() {
                   aria-hidden="true"
                   className="absolute bottom-0.5 h-1 w-1 rounded-full"
                   style={{
-                    backgroundColor: isSelected ? "#FFFFFF" : "var(--accent)",
+                    backgroundColor: isSelected ? "var(--accent-fg)" : "var(--accent)",
                   }}
                 />
               )}

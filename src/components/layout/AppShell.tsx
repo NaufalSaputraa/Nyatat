@@ -64,38 +64,45 @@ export function AppShell({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
   useEffect(() => {
-    void initializeApp();
-  }, [initializeApp]);
-
-  useEffect(() => {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
-    const subscribe = async () => {
-      const u1 = await onIndexProgress((payload) => {
-        if (!disposed) {
-          void handleIndexProgress(payload.processed, payload.total, payload.done);
+    const boot = async () => {
+      const registered = await Promise.all([
+        onIndexProgress((payload) => {
+          if (!disposed) {
+            void handleIndexProgress(payload.processed, payload.total, payload.done);
+          }
+        }),
+        onTreeUpdated((nextTree) => {
+          if (!disposed) {
+            setTree(nextTree);
+          }
+        }),
+        onOpenToday(() => {
+          if (!disposed) {
+            void openTodayTab();
+          }
+        }),
+        onReminderDue((payload) => {
+          if (!disposed) {
+            setDueReminder(payload);
+          }
+        }),
+      ]);
+
+      if (disposed) {
+        for (const unlisten of registered) {
+          unlisten();
         }
-      });
-      const u2 = await onTreeUpdated((nextTree) => {
-        if (!disposed) {
-          setTree(nextTree);
-        }
-      });
-      const u3 = await onOpenToday(() => {
-        if (!disposed) {
-          void openTodayTab();
-        }
-      });
-      const u4 = await onReminderDue((payload) => {
-        if (!disposed) {
-          setDueReminder(payload);
-        }
-      });
-      unlisteners.push(u1, u2, u3, u4);
+        return;
+      }
+
+      unlisteners.push(...registered);
+      await initializeApp();
     };
 
-    void subscribe();
+    void boot();
 
     return () => {
       disposed = true;
@@ -103,7 +110,7 @@ export function AppShell({
         unlisten();
       }
     };
-  }, [handleIndexProgress, openTodayTab, setTree]);
+  }, [handleIndexProgress, initializeApp, openTodayTab, setTree]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -309,8 +316,11 @@ export function AppShell({
                     <button
                       type="button"
                       onClick={() => void handleChooseFolder()}
-                      className="w-full rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors"
-                      style={{ backgroundColor: "var(--accent)" }}
+                      className="w-full rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+                      style={{
+                        backgroundColor: "var(--accent)",
+                        color: "var(--accent-fg)",
+                      }}
                     >
                       {copy.workspace.chooseFolder}
                     </button>
@@ -361,8 +371,11 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => void openTodayTab()}
-                  className="mt-1 rounded-lg px-4 py-2 text-xs font-medium text-white"
-                  style={{ backgroundColor: "var(--accent)" }}
+                  className="mt-1 rounded-lg px-4 py-2 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
                 >
                   {copy.sidebar.today}
                 </button>

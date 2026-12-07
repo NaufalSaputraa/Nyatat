@@ -106,4 +106,26 @@ describe("ErrorBoundary and 3-pane AppShell", () => {
       screen.getByRole("button", { name: /expand to full month/i })
     ).toBeInTheDocument();
   });
+
+  it("registers Tauri event listeners before calling initializeApp", async () => {
+    const callOrder: string[] = [];
+    vi.mocked(tauri.onIndexProgress).mockImplementationOnce(async () => {
+      callOrder.push("onIndexProgress");
+      return () => {};
+    });
+    vi.mocked(tauri.getAppConfig).mockImplementationOnce(async () => {
+      callOrder.push("getAppConfig");
+      return {
+        lastWorkspace: null,
+        minimizeToTray: true,
+        language: "en",
+        workspaceConfig: null,
+      };
+    });
+
+    render(<AppShell />);
+    await waitFor(() => expect(tauri.getAppConfig).toHaveBeenCalled());
+
+    expect(callOrder).toEqual(["onIndexProgress", "getAppConfig"]);
+  });
 });

@@ -117,6 +117,41 @@ describe("editorStore per-note write serializer", () => {
     expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H2");
     expect(useEditorStore.getState().documentsByPath[relPath]?.isDirty).toBe(false);
   });
+
+  it("preserves pending payload on save failure and aborts updateProperties instead of using stale hash", async () => {
+    const relPath = "Notes/Retry.md";
+    const ioError = { code: "IO_ERROR", message: "Transient disk lock" };
+
+    vi.mocked(tauri.saveNote)
+      .mockRejectedValueOnce(ioError)
+      .mockResolvedValueOnce({
+        contentHash: "H2",
+        updatedAt: "2026-12-07T00:02:00Z",
+        id: "note-3",
+      });
+
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "Before"));
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "Unsaved edit" });
+
+    // Triggering updateProperties when the flushed saveNote rejects must abort updateProperties
+    await expect(
+      useEditorStore.getState().updateProperties(relPath, { status: "Done" })
+    ).rejects.toEqual(ioError);
+
+    expect(tauri.saveNote).toHaveBeenCalledTimes(1);
+    expect(tauri.updateNoteProperties).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().documentsByPath[relPath]?.isDirty).toBe(true);
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H1");
+
+    // Subsequent flushPendingSave retry must still have the preserved payload and succeed
+    await useEditorStore.getState().flushPendingSave(relPath);
+    expect(tauri.saveNote).toHaveBeenCalledTimes(2);
+    expect(tauri.saveNote).toHaveBeenLastCalledWith(relPath, "H1", {
+      bodyMarkdown: "Unsaved edit",
+    });
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H2");
+    expect(useEditorStore.getState().documentsByPath[relPath]?.isDirty).toBe(false);
+  });
 });
 
 describe("taskStore sequential inline task queue", () => {

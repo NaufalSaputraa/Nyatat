@@ -242,6 +242,7 @@ export function SmartInputModal({
     setText(nextText);
     setError(null);
     setTier2Items(null);
+    setIsAiParsing(false);
     const trimmed = nextText.trim();
     const seq = ++parseSeqRef.current;
 
@@ -494,7 +495,7 @@ export function SmartInputModal({
               value={text}
               onChange={(e) => handleTextChange(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Tab" && !e.shiftKey && text.trim()) {
+                if (e.key === "Tab" && !e.shiftKey && !tier2Items && text.trim()) {
                   e.preventDefault();
                   void handleAiParse();
                 }

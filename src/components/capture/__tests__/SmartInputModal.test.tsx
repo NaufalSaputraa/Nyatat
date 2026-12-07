@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../../../App";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useTaskStore } from "../../../stores/taskStore";
@@ -498,5 +498,119 @@ describe("Task 9: SmartInputModal, Global Shortcuts, and onCloseRequested Flush"
       ])
     );
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("test_typing_while_ai_parse_pending_unlocks_isAiParsing_and_allows_capture", async () => {
+    let resolveAiParse!: (value: SmartInputPreview[]) => void;
+    vi.mocked(tauri.aiParseSmartInput).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAiParse = resolve;
+        })
+    );
+    const firstPreview: SmartInputPreview = {
+      kind: "task",
+      title: "Initial task",
+      dueDate: null,
+      reminderAt: null,
+      priority: null,
+      tags: [],
+      targetFolder: "Tasks",
+    };
+    const editedPreview: SmartInputPreview = {
+      kind: "task",
+      title: "Edited task",
+      dueDate: null,
+      reminderAt: null,
+      priority: null,
+      tags: [],
+      targetFolder: "Tasks",
+    };
+    vi.mocked(tauri.parseSmartInput)
+      .mockResolvedValueOnce(firstPreview)
+      .mockResolvedValueOnce(editedPreview);
+    vi.mocked(tauri.smartCapture).mockResolvedValueOnce({
+      createdPaths: ["Tasks/Edited task.md"],
+    });
+
+    const onClose = vi.fn();
+    render(<SmartInputModal isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, { target: { value: "Initial task" } });
+    await waitFor(() => expect(tauri.parseSmartInput).toHaveBeenCalledTimes(1));
+
+    // Trigger AI parse (remains pending)
+    fireEvent.click(screen.getByRole("button", { name: /ai parse/i }));
+    await waitFor(() => expect(tauri.aiParseSmartInput).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: /parsing with ai/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^capture$/i })).toBeDisabled();
+
+    // Edit text while AI parse is still pending -> must unlock immediately
+    fireEvent.change(input, { target: { value: "Edited task" } });
+    await waitFor(() => expect(tauri.parseSmartInput).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole("button", { name: /ai parse/i })).toBeEnabled();
+    const submitBtn = screen.getByRole("button", { name: /^capture$/i });
+    expect(submitBtn).toBeEnabled();
+
+    // Resolve stale AI parse after text edit -> must stay in Tier-1 and remain unlocked
+    await act(async () => {
+      resolveAiParse([
+        {
+          kind: "note",
+          title: "Stale AI item",
+          dueDate: null,
+          reminderAt: null,
+          priority: null,
+          tags: [],
+          targetFolder: "Inbox",
+        },
+      ]);
+    });
+    expect(screen.queryByText("Stale AI item")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^capture$/i })).toBeEnabled();
+
+    fireEvent.click(submitBtn);
+    await waitFor(() =>
+      expect(tauri.smartCapture).toHaveBeenCalledWith([editedPreview])
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("test_tab_does_not_intercept_or_retrigger_when_tier2_cards_are_open", async () => {
+    const aiParsedItems: SmartInputPreview[] = [
+      {
+        kind: "task",
+        title: "Review PR",
+        dueDate: null,
+        reminderAt: null,
+        priority: null,
+        tags: [],
+        targetFolder: "Tasks",
+      },
+    ];
+    vi.mocked(tauri.parseSmartInput).mockResolvedValue(aiParsedItems[0]);
+    vi.mocked(tauri.aiParseSmartInput).mockResolvedValue(aiParsedItems);
+
+    render(<SmartInputModal isOpen={true} onClose={vi.fn()} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, { target: { value: "Review PR" } });
+    await waitFor(() => expect(tauri.parseSmartInput).toHaveBeenCalled());
+
+    // First Tab triggers Tier-2 AI parse and prevents default focus jump
+    const firstTabEvent = createEvent.keyDown(input, { key: "Tab" });
+    fireEvent(input, firstTabEvent);
+    expect(firstTabEvent.defaultPrevented).toBe(true);
+
+    await waitFor(() => expect(tauri.aiParseSmartInput).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Review PR")).toBeInTheDocument();
+
+    // Subsequent Tab when Tier-2 cards are open must NOT preventDefault or re-trigger AI parse
+    const secondTabEvent = createEvent.keyDown(input, { key: "Tab" });
+    fireEvent(input, secondTabEvent);
+    expect(secondTabEvent.defaultPrevented).toBe(false);
+    expect(tauri.aiParseSmartInput).toHaveBeenCalledTimes(1);
   });
 });

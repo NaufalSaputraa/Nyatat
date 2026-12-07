@@ -158,6 +158,7 @@ export const en = {
     collapseBacklinks: "Collapse backlinks",
     convertToTask: "Convert to Task",
     convertingToTask: "Converting...",
+    historyButton: "Version history",
   },
   views: {
     list: "List",
@@ -204,6 +205,7 @@ export const en = {
     toggleTaskDone: "Toggle task status",
     convertToTask: "Convert to Task",
     convertingToTask: "Converting...",
+    historyButton: "Version history",
   },
   smartInput: {
     title: "Smart Input",
@@ -235,6 +237,26 @@ export const en = {
     emptyPrompt: "Type to search across your workspace notes.",
     noResults: "No matching notes found.",
     close: "Close search",
+  },
+  snapshots: {
+    title: "Version History",
+    close: "Close version history",
+    loading: "Loading snapshots...",
+    empty: "No snapshots saved for this note yet.",
+    diffTitle: "Changes vs current note",
+    diffLoading: "Loading diff...",
+    diffEmpty: "No differences from the current note.",
+    selectPrompt: "Select a snapshot to preview changes.",
+    restore: "Restore",
+    restoring: "Restoring...",
+    cancel: "Cancel",
+    conflictHint: "This note changed on disk. Reload from disk before restoring.",
+    reasons: {
+      periodic: "Auto",
+      pre_conflict: "Pre-conflict",
+      pre_ai: "Before AI",
+      pre_delete: "Before delete",
+    },
   },
 } as const;
 
@@ -384,6 +406,7 @@ export interface Translations {
     collapseBacklinks: string;
     convertToTask: string;
     convertingToTask: string;
+    historyButton: string;
   };
   views: {
     list: string;
@@ -430,6 +453,7 @@ export interface Translations {
     toggleTaskDone: string;
     convertToTask: string;
     convertingToTask: string;
+    historyButton: string;
   };
   smartInput: {
     title: string;
@@ -461,5 +485,25 @@ export interface Translations {
     emptyPrompt: string;
     noResults: string;
     close: string;
+  };
+  snapshots: {
+    title: string;
+    close: string;
+    loading: string;
+    empty: string;
+    diffTitle: string;
+    diffLoading: string;
+    diffEmpty: string;
+    selectPrompt: string;
+    restore: string;
+    restoring: string;
+    cancel: string;
+    conflictHint: string;
+    reasons: {
+      periodic: string;
+      pre_conflict: string;
+      pre_ai: string;
+      pre_delete: string;
+    };
   };
 }

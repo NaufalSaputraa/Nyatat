@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   Copy,
   GripVertical,
+  History,
   Search,
   Trash2,
   X,
@@ -46,6 +47,7 @@ import {
   filterSlashCommands,
   type SlashCommandItem,
 } from "./SlashMenu";
+import { SnapshotDrawer } from "./SnapshotDrawer";
 import {
   WikiLinkAutocomplete,
   buildWikiLinkDisplayItems,
@@ -281,6 +283,7 @@ export function TiptapEditor({
   );
   const [isCursorOnTaskItem, setIsCursorOnTaskItem] = useState(false);
   const [convertingTask, setConvertingTask] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const [hoveredBlock, setHoveredBlock] = useState<{
     node: ProseMirrorNode | null;
@@ -839,6 +842,7 @@ export function TiptapEditor({
     setUnresolvedWikiLink(null);
     setIsCursorOnTaskItem(false);
     setAssetError(null);
+    setHistoryOpen(false);
   }, [closeSlashMenu, closeWikiLinkMenu, relPath]);
 
   // Dismiss block actions menu on outside click or Escape
@@ -1139,6 +1143,20 @@ export function TiptapEditor({
             </span>
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          aria-label={copy.editor.historyButton}
+          title={copy.editor.historyButton}
+          className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <History className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
 
         <button
           type="button"
@@ -1568,6 +1586,12 @@ export function TiptapEditor({
         pageId={doc.id}
         relPath={doc.relPath}
         refreshToken={doc.contentHash}
+      />
+
+      <SnapshotDrawer
+        isOpen={historyOpen}
+        relPath={relPath}
+        onClose={() => setHistoryOpen(false)}
       />
 
       <footer

@@ -3,6 +3,7 @@ import {
   formatAppError,
   isAppError,
   readNote,
+  restoreSnapshot,
   saveNote,
   type SaveNoteOptions,
   updateNoteProperties,
@@ -39,6 +40,10 @@ interface EditorState {
     relPath: string,
     patch: Record<string, unknown>
   ) => Promise<SaveNoteResult | null>;
+  restoreSnapshotFromHistory: (
+    relPath: string,
+    snapshotId: string
+  ) => Promise<NoteDocument>;
   syncExternalHash: (relPath: string, newHash: string) => void;
   applyExternalReload: (doc: NoteDocument) => void;
   syncAfterExternalMutation: (relPath: string, newHash: string) => Promise<void>;
@@ -488,6 +493,97 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               isSaving: false,
               error: formatAppError(err),
               conflict,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+        throw err;
+      }
+    });
+  },
+
+  restoreSnapshotFromHistory: (relPath, snapshotId) => {
+    const flushPromise = get().flushPendingSave(relPath);
+    flushPromise.catch(() => undefined);
+
+    return enqueueWrite<NoteDocument>(relPath, async () => {
+      await flushPromise;
+
+      let session = get().documentsByPath[relPath];
+      if (!session) {
+        const loaded = await readNote(relPath);
+        get().setActiveDocument(loaded);
+        session = get().documentsByPath[relPath];
+      }
+      if (!session) {
+        throw new Error(`No active document session for ${relPath}`);
+      }
+
+      set((state) => {
+        const s = state.documentsByPath[relPath];
+        if (!s) return state;
+        const nextDocs = {
+          ...state.documentsByPath,
+          [relPath]: { ...s, isSaving: true, error: null },
+        };
+        return {
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+        };
+      });
+
+      try {
+        const restoredDoc = await restoreSnapshot(
+          relPath,
+          snapshotId,
+          session.baseHash
+        );
+        clearDebounceTimer(relPath);
+        pendingPayloads.delete(relPath);
+        bumpSaveSeq(relPath);
+
+        set((state) => {
+          const existing = state.documentsByPath[restoredDoc.relPath];
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [restoredDoc.relPath]: {
+              document: restoredDoc,
+              baseHash: restoredDoc.contentHash,
+              pendingBodyMarkdown: undefined,
+              pendingRawContent: undefined,
+              isDirty: false,
+              isSaving: false,
+              lastSavedAt: restoredDoc.updatedAt,
+              error: null,
+              conflict: null,
+              revision: (existing?.revision ?? 0) + 1,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+
+        return restoredDoc;
+      } catch (err) {
+        const conflict =
+          isAppError(err) && err.code === "CONFLICT_DETECTED"
+            ? { diskHash: err.diskHash, diskContent: err.diskContent }
+            : null;
+        set((state) => {
+          const s = state.documentsByPath[relPath];
+          if (!s) return state;
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...s,
+              isSaving: false,
+              error: formatAppError(err),
+              conflict: conflict ?? s.conflict,
             },
           };
           return {

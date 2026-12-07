@@ -160,6 +160,7 @@ export const id: Translations = {
     collapseBacklinks: "Tutup tautan balik",
     convertToTask: "Ubah jadi Task",
     convertingToTask: "Mengubah...",
+    historyButton: "Riwayat versi",
   },
   views: {
     list: "Daftar",
@@ -206,6 +207,7 @@ export const id: Translations = {
     toggleTaskDone: "Ubah status task",
     convertToTask: "Ubah jadi Task",
     convertingToTask: "Mengubah...",
+    historyButton: "Riwayat versi",
   },
   smartInput: {
     title: "Smart Input",
@@ -237,5 +239,25 @@ export const id: Translations = {
     emptyPrompt: "Ketik untuk mencari catatan di workspace Anda.",
     noResults: "Tidak ada catatan yang cocok.",
     close: "Tutup pencarian",
+  },
+  snapshots: {
+    title: "Riwayat Versi",
+    close: "Tutup riwayat versi",
+    loading: "Memuat snapshot...",
+    empty: "Belum ada snapshot tersimpan untuk catatan ini.",
+    diffTitle: "Perubahan dibanding catatan saat ini",
+    diffLoading: "Memuat perubahan...",
+    diffEmpty: "Tidak ada perbedaan dengan catatan saat ini.",
+    selectPrompt: "Pilih snapshot untuk melihat perubahan.",
+    restore: "Pulihkan",
+    restoring: "Memulihkan...",
+    cancel: "Batal",
+    conflictHint: "Catatan ini berubah di disk. Muat ulang dari disk sebelum memulihkan.",
+    reasons: {
+      periodic: "Otomatis",
+      pre_conflict: "Pra-konflik",
+      pre_ai: "Sebelum AI",
+      pre_delete: "Sebelum hapus",
+    },
   },
 };

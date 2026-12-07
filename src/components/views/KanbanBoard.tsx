@@ -13,6 +13,7 @@ import {
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
+import { isTaskStatusDone } from "../../lib/taskUtils";
 import { updateNoteProperties as ipcUpdateNoteProperties } from "../../lib/tauri";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -312,7 +313,7 @@ export function KanbanBoard({
           : {
               ...item,
               status: effectiveStatus,
-              isDone: effectiveStatus.trim().toLowerCase() === "done",
+              isDone: isTaskStatusDone(effectiveStatus),
             }
       );
     }

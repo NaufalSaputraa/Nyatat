@@ -282,4 +282,76 @@ describe("Task 9: SmartInputModal, Global Shortcuts, and onCloseRequested Flush"
     const markEl = await screen.findByText("<script>alert(1)</script>");
     expect(markEl.tagName).toBe("MARK");
   });
+
+  it("ignores invalid datetime-local edits in SmartInputModal without throwing", async () => {
+    const parsedPreview: SmartInputPreview = {
+      kind: "reminder",
+      title: "Pay rent",
+      dueDate: "2026-12-08",
+      reminderAt: "2026-12-08T02:00:00Z",
+      priority: null,
+      tags: [],
+      targetFolder: "Tasks",
+    };
+    vi.mocked(tauri.parseSmartInput).mockResolvedValue(parsedPreview);
+    vi.mocked(tauri.smartCapture).mockResolvedValue({
+      createdPaths: ["Tasks/Pay rent.md"],
+    });
+
+    const onClose = vi.fn();
+    render(<SmartInputModal isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, { target: { value: "Pay rent tomorrow" } });
+
+    const dateChip = await screen.findByRole("button", { name: /due date/i });
+    fireEvent.click(dateChip);
+
+    const reminderInput = screen.getByLabelText(/reminder/i);
+    expect(() =>
+      fireEvent.change(reminderInput, { target: { value: "not-a-valid-date" } })
+    ).not.toThrow();
+
+    // Clearing the reminder input resets reminderAt to null cleanly
+    fireEvent.change(reminderInput, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /capture|save|create/i }));
+
+    await waitFor(() =>
+      expect(tauri.smartCapture).toHaveBeenCalledWith([
+        expect.objectContaining({ reminderAt: null }),
+      ])
+    );
+  });
+
+  it("isolates SmartInputModal render crashes inside App ErrorBoundary without crashing AppShell", async () => {
+    const malformedPreview = {
+      kind: "task",
+      title: "Corrupted preview",
+      dueDate: null,
+      reminderAt: null,
+      priority: null,
+      tags: null,
+      targetFolder: "Tasks",
+    } as unknown as SmartInputPreview;
+    vi.mocked(tauri.parseSmartInput).mockResolvedValueOnce(malformedPreview);
+
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<App />);
+    await waitFor(() => expect(tauri.getAppConfig).toHaveBeenCalled());
+
+    fireEvent.keyDown(window, {
+      key: " ",
+      code: "Space",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    const input = await screen.findByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, { target: { value: "trigger malformed preview" } });
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.some((el) => /smart input/i.test(el.textContent ?? ""))).toBe(true);
+    // Main AppShell welcome UI remains mounted and unaffected
+    expect(screen.getByRole("button", { name: /choose folder/i })).toBeInTheDocument();
+    consoleSpy.mockRestore();
+  });
 });

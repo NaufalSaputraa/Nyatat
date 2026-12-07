@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ChevronDown, ChevronRight, Plus, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
+import { isTaskStatusDone } from "../../lib/taskUtils";
 import {
   createNote,
   isTauriRuntime,
@@ -54,8 +55,7 @@ const GROUP_ORDER: TaskGroupKey[] = [
 ];
 
 function classifyTaskGroup(item: TaskItem, todayStr: string): TaskGroupKey {
-  const isDone =
-    item.isDone || item.status.trim().toLowerCase() === "done";
+  const isDone = item.isDone || isTaskStatusDone(item.status);
   if (isDone) {
     return "completed";
   }
@@ -517,11 +517,12 @@ export function VirtualAllTasksView({
 
               const { item } = row;
               const itemKey = getTaskItemKey(item);
+              const itemIsDone = item.isDone || isTaskStatusDone(item.status);
               const isFocused = itemKey === resolvedFocusedKey;
               const isSelected = Boolean(selectedKeys[itemKey]);
               const dateKey = normalizeDateKey(item.dueDate);
               const isOverdue = Boolean(
-                dateKey && !item.isDone && dateKey < todayStr
+                dateKey && !itemIsDone && dateKey < todayStr
               );
 
               return (
@@ -595,10 +596,10 @@ export function VirtualAllTasksView({
                       <span
                         className="block truncate font-medium hover:underline"
                         style={{
-                          color: item.isDone
+                          color: itemIsDone
                             ? "var(--text-secondary)"
                             : "var(--text-primary)",
-                          textDecoration: item.isDone ? "line-through" : undefined,
+                          textDecoration: itemIsDone ? "line-through" : undefined,
                         }}
                       >
                         {item.title}

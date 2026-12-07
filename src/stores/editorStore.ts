@@ -21,6 +21,7 @@ export interface DocumentSession {
   lastSavedAt: string | null;
   error: string | null;
   conflict: { diskHash: string; diskContent: string } | null;
+  revision: number;
 }
 
 interface EditorState {
@@ -29,6 +30,7 @@ interface EditorState {
   isDirty: boolean;
   isLoading: boolean;
   openNote: (relPath: string) => Promise<NoteDocument>;
+  reloadNoteFromDisk: (relPath: string) => Promise<NoteDocument>;
   setActiveDocument: (doc: NoteDocument) => void;
   scheduleSaveNote: (relPath: string, payload: SaveNoteOptions) => void;
   flushPendingSave: (relPath: string) => Promise<SaveNoteResult | null>;
@@ -38,6 +40,8 @@ interface EditorState {
     patch: Record<string, unknown>
   ) => Promise<SaveNoteResult | null>;
   syncExternalHash: (relPath: string, newHash: string) => void;
+  applyExternalReload: (doc: NoteDocument) => void;
+  syncAfterExternalMutation: (relPath: string, newHash: string) => Promise<void>;
   renameDocumentPath: (oldRelPath: string, newRelPath: string) => void;
   evictDocument: (relPath: string) => void;
   clearConflict: (relPath: string) => void;
@@ -48,6 +52,13 @@ const writeQueues = new Map<string, Promise<unknown>>();
 const activeSavePromises = new Map<string, Promise<SaveNoteResult | null>>();
 const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingPayloads = new Map<string, SaveNoteOptions>();
+const saveSeqMap = new Map<string, number>();
+
+function bumpSaveSeq(relPath: string): number {
+  const next = (saveSeqMap.get(relPath) ?? 0) + 1;
+  saveSeqMap.set(relPath, next);
+  return next;
+}
 
 function enqueueWrite<T>(relPath: string, fn: () => Promise<T>): Promise<T> {
   const previous = writeQueues.get(relPath);
@@ -98,18 +109,38 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setActiveDocument: (doc) => {
     set((state) => {
       const existing = state.documentsByPath[doc.relPath];
+      if (existing?.isDirty) {
+        const diskChanged = existing.baseHash !== doc.contentHash;
+        const nextDocs: Record<string, DocumentSession> = {
+          ...state.documentsByPath,
+          [doc.relPath]: {
+            ...existing,
+            error: null,
+            conflict: diskChanged
+              ? { diskHash: doc.contentHash, diskContent: doc.rawContent }
+              : null,
+          },
+        };
+        return {
+          activeRelPath: doc.relPath,
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+        };
+      }
+
       const nextDocs: Record<string, DocumentSession> = {
         ...state.documentsByPath,
         [doc.relPath]: {
           document: doc,
           baseHash: doc.contentHash,
-          pendingBodyMarkdown: existing?.isDirty ? existing.pendingBodyMarkdown : undefined,
-          pendingRawContent: existing?.isDirty ? existing.pendingRawContent : undefined,
-          isDirty: existing?.isDirty ?? false,
+          pendingBodyMarkdown: undefined,
+          pendingRawContent: undefined,
+          isDirty: false,
           isSaving: existing?.isSaving ?? false,
           lastSavedAt: doc.updatedAt,
           error: null,
           conflict: null,
+          revision: existing ? existing.revision : 0,
         },
       };
       return {
@@ -133,12 +164,54 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  reloadNoteFromDisk: async (relPath) => {
+    clearDebounceTimer(relPath);
+    pendingPayloads.delete(relPath);
+    bumpSaveSeq(relPath);
+    set({ isLoading: true });
+    try {
+      const doc = await readNote(relPath);
+      clearDebounceTimer(relPath);
+      pendingPayloads.delete(relPath);
+      bumpSaveSeq(relPath);
+      set((state) => {
+        const existing = state.documentsByPath[doc.relPath];
+        const nextDocs: Record<string, DocumentSession> = {
+          ...state.documentsByPath,
+          [doc.relPath]: {
+            document: doc,
+            baseHash: doc.contentHash,
+            pendingBodyMarkdown: undefined,
+            pendingRawContent: undefined,
+            isDirty: false,
+            isSaving: false,
+            lastSavedAt: doc.updatedAt,
+            error: null,
+            conflict: null,
+            revision: (existing?.revision ?? 0) + 1,
+          },
+        };
+        return {
+          activeRelPath: doc.relPath,
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+          isLoading: false,
+        };
+      });
+      return doc;
+    } catch (err) {
+      set({ isLoading: false });
+      throw err;
+    }
+  },
+
   scheduleSaveNote: (relPath, payload) => {
     const existingSession = get().documentsByPath[relPath];
     if (!existingSession) {
       return;
     }
 
+    bumpSaveSeq(relPath);
     const prevPending = pendingPayloads.get(relPath) ?? {};
     const mergedPending: SaveNoteOptions = {
       ...prevPending,
@@ -196,6 +269,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return Promise.resolve(null);
     }
     pendingPayloads.delete(relPath);
+    const flushSeq = saveSeqMap.get(relPath) ?? bumpSaveSeq(relPath);
 
     const savePromise = enqueueWrite<SaveNoteResult | null>(relPath, async () => {
       const current = get().documentsByPath[relPath];
@@ -218,7 +292,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
       try {
         const result = await saveNote(relPath, current.baseHash, payload);
-        const stillPending = pendingPayloads.has(relPath);
+        const latestSeq = saveSeqMap.get(relPath) ?? 0;
+        const hasNewerPending =
+          pendingPayloads.has(relPath) || latestSeq > flushSeq;
 
         set((state) => {
           const s = state.documentsByPath[relPath];
@@ -241,9 +317,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               ...s,
               document: updatedDoc,
               baseHash: result.contentHash,
-              pendingBodyMarkdown: stillPending ? s.pendingBodyMarkdown : undefined,
-              pendingRawContent: stillPending ? s.pendingRawContent : undefined,
-              isDirty: stillPending,
+              pendingBodyMarkdown: hasNewerPending ? s.pendingBodyMarkdown : undefined,
+              pendingRawContent: hasNewerPending ? s.pendingRawContent : undefined,
+              isDirty: hasNewerPending,
               isSaving: false,
               lastSavedAt: result.updatedAt,
               error: null,
@@ -258,12 +334,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         return result;
       } catch (err) {
-        // Restore un-saved payload so subsequent flushPendingSave / flushAllPendingSaves retries do not drop edits
-        const newerPending = pendingPayloads.get(relPath);
-        pendingPayloads.set(
-          relPath,
-          newerPending ? { ...payload, ...newerPending } : payload
-        );
+        // Restore un-saved payload only when no newer save sequence has superseded this flush
+        const latestSeq = saveSeqMap.get(relPath) ?? 0;
+        if (flushSeq === latestSeq) {
+          const newerPending = pendingPayloads.get(relPath);
+          pendingPayloads.set(
+            relPath,
+            newerPending ? { ...payload, ...newerPending } : payload
+          );
+        }
 
         const conflict =
           isAppError(err) && err.code === "CONFLICT_DETECTED"
@@ -272,14 +351,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         set((state) => {
           const s = state.documentsByPath[relPath];
           if (!s) return state;
+          const keepDirty = flushSeq === latestSeq || s.isDirty;
           const nextDocs: Record<string, DocumentSession> = {
             ...state.documentsByPath,
             [relPath]: {
               ...s,
-              isDirty: true,
+              isDirty: keepDirty,
               isSaving: false,
-              error: formatAppError(err),
-              conflict,
+              error: keepDirty ? formatAppError(err) : s.error,
+              conflict: keepDirty ? conflict : s.conflict,
             },
           };
           return {
@@ -440,12 +520,58 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     });
   },
 
+  applyExternalReload: (doc) => {
+    set((state) => {
+      const existing = state.documentsByPath[doc.relPath];
+      if (!existing || existing.isDirty) {
+        return state;
+      }
+      const nextDocs: Record<string, DocumentSession> = {
+        ...state.documentsByPath,
+        [doc.relPath]: {
+          ...existing,
+          document: doc,
+          baseHash: doc.contentHash,
+          lastSavedAt: doc.updatedAt,
+          error: null,
+          conflict: null,
+          revision: existing.revision + 1,
+        },
+      };
+      return {
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+  },
+
+  syncAfterExternalMutation: async (relPath, newHash) => {
+    const session = get().documentsByPath[relPath];
+    if (!session || session.isDirty) {
+      return;
+    }
+    get().syncExternalHash(relPath, newHash);
+    try {
+      const freshDoc = await readNote(relPath);
+      if (freshDoc && freshDoc.relPath === relPath) {
+        get().applyExternalReload(freshDoc);
+      }
+    } catch {
+      // Ignore if readNote fails or is unmocked in isolated unit tests
+    }
+  },
+
   renameDocumentPath: (oldRelPath, newRelPath) => {
     clearDebounceTimer(oldRelPath);
     const pending = pendingPayloads.get(oldRelPath);
     if (pending) {
       pendingPayloads.delete(oldRelPath);
       pendingPayloads.set(newRelPath, pending);
+    }
+    const seq = saveSeqMap.get(oldRelPath);
+    if (seq !== undefined) {
+      saveSeqMap.delete(oldRelPath);
+      saveSeqMap.set(newRelPath, seq);
     }
 
     set((state) => {
@@ -477,6 +603,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   evictDocument: (relPath) => {
     clearDebounceTimer(relPath);
     pendingPayloads.delete(relPath);
+    saveSeqMap.delete(relPath);
     set((state) => {
       if (!state.documentsByPath[relPath]) return state;
       const nextDocs = { ...state.documentsByPath };
@@ -508,6 +635,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     debounceTimers.clear();
     pendingPayloads.clear();
+    saveSeqMap.clear();
     activeSavePromises.clear();
     writeQueues.clear();
     set({

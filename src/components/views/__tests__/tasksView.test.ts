@@ -2,6 +2,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as tauri from "../../../lib/tauri";
+import { isTaskStatusDone } from "../../../lib/taskUtils";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useTaskStore } from "../../../stores/taskStore";
 import { useWorkspaceStore } from "../../../stores/workspaceStore";
@@ -666,5 +667,64 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
     });
 
     expect(callOrder).toEqual(["saveNote", "migrateIncompleteTasks"]);
+  });
+
+  it("treats Done, Completed, and Selesai uniformly via isTaskStatusDone across store and views", async () => {
+    expect(isTaskStatusDone("Done")).toBe(true);
+    expect(isTaskStatusDone("completed")).toBe(true);
+    expect(isTaskStatusDone(" Selesai ")).toBe(true);
+    expect(isTaskStatusDone("In Progress")).toBe(false);
+
+    const completedTask = makeTask({
+      pageId: "p-comp",
+      relPath: "Tasks/Comp.md",
+      title: "Completed Status Task",
+      status: "completed",
+      isDone: false,
+      dueDate: null,
+      contentHash: "HC1",
+    });
+    const selesaiTask = makeTask({
+      pageId: "p-sel",
+      relPath: "Tasks/Selesai.md",
+      title: "Selesai Status Task",
+      status: "Selesai",
+      isDone: false,
+      dueDate: null,
+      contentHash: "HS1",
+    });
+    const todoTask = makeTask({
+      pageId: "p-todo",
+      relPath: "Tasks/Todo.md",
+      title: "Active Todo Task",
+      status: "To Do",
+      isDone: false,
+      dueDate: null,
+      contentHash: "HT1",
+    });
+
+    useTaskStore.setState({ tasks: [completedTask, selesaiTask, todoTask] });
+
+    render(React.createElement(VirtualAllTasksView));
+
+    const completedHeader = screen.getByTestId("task-group-completed");
+    expect(completedHeader).toHaveTextContent("2");
+    expect(screen.getByText("Active Todo Task")).toBeInTheDocument();
+
+    vi.mocked(tauri.updateNoteProperties).mockResolvedValueOnce({
+      contentHash: "HT2",
+      updatedAt: "2026-12-07T10:00:00Z",
+      id: "p-todo",
+    });
+    await act(async () => {
+      await useTaskStore
+        .getState()
+        .updateTaskProperties("Tasks/Todo.md", { status: "Selesai" });
+    });
+
+    const updatedTodo = useTaskStore
+      .getState()
+      .tasks.find((t) => t.relPath === "Tasks/Todo.md");
+    expect(updatedTodo?.isDone).toBe(true);
   });
 });

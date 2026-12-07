@@ -153,7 +153,9 @@ pub fn run_incremental_scan(
     let total = disk_files.len();
     if total == 0 {
         ws.is_indexing.store(false, Ordering::Release);
-        on_progress(0, 0, true);
+        if gen_counter.load(Ordering::Acquire) == expected_gen {
+            on_progress(0, 0, true);
+        }
         return Ok(ws.db.get_indexed_mtimes()?.len());
     }
     on_progress(0, total, false);
@@ -179,9 +181,37 @@ pub fn run_incremental_scan(
     }
 
     ws.is_indexing.store(false, Ordering::Release);
-    on_progress(total, total, true);
+    if gen_counter.load(Ordering::Acquire) == expected_gen {
+        on_progress(total, total, true);
+    }
 
     Ok(ws.db.get_indexed_mtimes()?.len())
+}
+
+pub fn finish_incremental_scan_cycle(
+    ws: &WorkspaceState,
+    generation: u64,
+    gen_counter: &AtomicU64,
+    mut on_progress: impl FnMut(usize, usize, bool),
+    mut on_tree_updated: impl FnMut(Vec<FileTreeNode>),
+) {
+    let res = run_incremental_scan(ws, generation, gen_counter, &mut on_progress);
+    let is_current_gen = gen_counter.load(Ordering::Acquire) == generation;
+    match res {
+        Ok(_) if is_current_gen => {
+            if let Ok(tree) = get_workspace_tree_impl(ws) {
+                on_tree_updated(tree);
+            }
+        }
+        Ok(_) => {}
+        Err(err) => {
+            ws.is_indexing.store(false, Ordering::Release);
+            tracing::warn!(error = %err, "Background workspace scan failed");
+            if is_current_gen {
+                on_progress(0, 0, true);
+            }
+        }
+    }
 }
 
 fn mark_pinned_nodes(nodes: &mut [FileTreeNode], pinned: &HashSet<String>) {
@@ -395,28 +425,24 @@ pub async fn open_workspace(
     let ws_bg = Arc::clone(&ws);
 
     tokio::task::spawn_blocking(move || {
-        let res = run_incremental_scan(&ws_bg, generation, &gen_counter, |processed, total, done| {
-            let _ = app.emit(
-                "nyatat://index-progress",
-                IndexProgressPayload {
-                    processed,
-                    total,
-                    done,
-                },
-            );
-        });
-        match res {
-            Ok(_) if gen_counter.load(Ordering::Acquire) == generation => {
-                if let Ok(tree) = get_workspace_tree_impl(&ws_bg) {
-                    let _ = app.emit("nyatat://tree-updated", tree);
-                }
-            }
-            Ok(_) => {}
-            Err(err) => {
-                ws_bg.is_indexing.store(false, Ordering::Release);
-                tracing::warn!(error = %err, "Background workspace scan failed");
-            }
-        }
+        finish_incremental_scan_cycle(
+            &ws_bg,
+            generation,
+            &gen_counter,
+            |processed, total, done| {
+                let _ = app.emit(
+                    "nyatat://index-progress",
+                    IndexProgressPayload {
+                        processed,
+                        total,
+                        done,
+                    },
+                );
+            },
+            |tree| {
+                let _ = app.emit("nyatat://tree-updated", tree);
+            },
+        );
     });
 
     Ok(info)
@@ -606,5 +632,33 @@ mod tests {
         let tree = get_workspace_tree_impl(&ws).unwrap();
         let pinned_node = tree.iter().find(|n| n.rel_path == "Pinned.md").unwrap();
         assert_eq!(pinned_node.is_pinned, Some(true));
+    }
+
+    #[test]
+    fn test_background_scan_failure_emits_terminal_progress() {
+        let env = TempEnv::new();
+        let (ws, generation, info) = open_workspace_impl(&env.state, &env.vault).unwrap();
+        assert!(info.is_indexing);
+
+        // Removing the vault directory forces scan_workspace_tree inside run_incremental_scan to fail
+        std::fs::remove_dir_all(&env.vault).unwrap();
+
+        let mut progress_events = Vec::new();
+        let mut tree_updates = Vec::new();
+        finish_incremental_scan_cycle(
+            &ws,
+            generation,
+            &env.state.indexing_generation,
+            |processed, total, done| {
+                progress_events.push((processed, total, done));
+            },
+            |tree| {
+                tree_updates.push(tree);
+            },
+        );
+
+        assert!(!ws.is_indexing.load(Ordering::Acquire));
+        assert_eq!(progress_events, vec![(0, 0, true)]);
+        assert!(tree_updates.is_empty());
     }
 }

@@ -6,6 +6,8 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 
 interface ErrorBoundaryProps {
   label?: string;
+  overlay?: boolean;
+  onReset?: () => void;
   children: ReactNode;
 }
 
@@ -32,6 +34,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   private handleReset = (): void => {
+    this.props.onReset?.();
     this.setState({ hasError: false, errorMessage: null });
   };
 
@@ -43,12 +46,17 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     const lang = useWorkspaceStore.getState().language;
     const copy = lang === "id" ? id : en;
 
-    return (
+    const alertCard = (
       <div
         role="alert"
-        className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+        className={
+          this.props.overlay
+            ? "flex w-full max-w-md flex-col items-center justify-center gap-3 rounded-xl border p-6 text-center shadow-2xl"
+            : "flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
+        }
         style={{
-          backgroundColor: "var(--bg-canvas)",
+          borderColor: this.props.overlay ? "var(--border-strong)" : undefined,
+          backgroundColor: this.props.overlay ? "var(--bg-elevated)" : "var(--bg-canvas)",
           color: "var(--text-primary)",
         }}
       >
@@ -92,5 +100,15 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
         </button>
       </div>
     );
+
+    if (this.props.overlay) {
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6">
+          {alertCard}
+        </div>
+      );
+    }
+
+    return alertCard;
   }
 }

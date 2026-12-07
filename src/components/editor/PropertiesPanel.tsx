@@ -2,6 +2,10 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight, Plus, Tag, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
+import {
+  fromLocalDatetimeInputValue,
+  toLocalDatetimeInputValue,
+} from "../../lib/dateUtils";
 import { useEditorStore } from "../../stores/editorStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 
@@ -37,14 +41,6 @@ function asTags(val: unknown): string[] {
       .filter(Boolean);
   }
   return [];
-}
-
-function toDatetimeLocalValue(raw: string): string {
-  if (!raw) return "";
-  // Normalize "YYYY-MM-DD HH:mm" or ISO with seconds/Z to "YYYY-MM-DDTHH:mm"
-  const normalized = raw.trim().replace(" ", "T");
-  const match = normalized.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})/);
-  return match ? match[1] : normalized;
 }
 
 export function PropertiesPanel({
@@ -190,7 +186,7 @@ export function PropertiesPanel({
                 color: "var(--text-secondary)",
               }}
             >
-              🔔 {toDatetimeLocalValue(reminderAt)}
+              🔔 {toLocalDatetimeInputValue(reminderAt) || reminderAt}
             </span>
           )}
 
@@ -300,10 +296,19 @@ export function PropertiesPanel({
             <input
               type="datetime-local"
               aria-label={copy.editor.propReminderAt}
-              value={toDatetimeLocalValue(reminderAt)}
-              onChange={(e) =>
-                patchProps({ reminder_at: e.target.value || null })
-              }
+              value={toLocalDatetimeInputValue(reminderAt)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (!raw.trim()) {
+                  patchProps({ reminder_at: null });
+                  return;
+                }
+                const utcIso = fromLocalDatetimeInputValue(raw);
+                if (!utcIso) {
+                  return;
+                }
+                patchProps({ reminder_at: utcIso });
+              }}
               className="tabular-nums min-w-[140px] rounded border px-2 py-1 text-xs"
               style={{
                 borderColor: "var(--border-strong)",

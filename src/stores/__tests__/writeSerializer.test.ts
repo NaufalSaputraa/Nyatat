@@ -152,6 +152,114 @@ describe("editorStore per-note write serializer", () => {
     expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H2");
     expect(useEditorStore.getState().documentsByPath[relPath]?.isDirty).toBe(false);
   });
+
+  it("reloadNoteFromDisk discards dirty edits after CONFLICT_DETECTED without clobbering disk", async () => {
+    const relPath = "Notes/Conflict.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "Original"));
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "Stale local edit" });
+
+    vi.mocked(tauri.saveNote).mockRejectedValueOnce({
+      code: "CONFLICT_DETECTED",
+      message: "Modified externally",
+      diskHash: "H2",
+      diskContent: "---\nstatus: To Do\n---\nExternal disk edit",
+    });
+
+    await expect(useEditorStore.getState().flushPendingSave(relPath)).rejects.toMatchObject({
+      code: "CONFLICT_DETECTED",
+    });
+
+    expect(useEditorStore.getState().documentsByPath[relPath]?.conflict).toEqual({
+      diskHash: "H2",
+      diskContent: "---\nstatus: To Do\n---\nExternal disk edit",
+    });
+    expect(useEditorStore.getState().documentsByPath[relPath]?.isDirty).toBe(true);
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H1");
+
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeNoteDoc(relPath, "H2", "External disk edit")
+    );
+    await useEditorStore.getState().reloadNoteFromDisk(relPath);
+
+    const reloaded = useEditorStore.getState().documentsByPath[relPath];
+    expect(reloaded?.isDirty).toBe(false);
+    expect(reloaded?.pendingBodyMarkdown).toBeUndefined();
+    expect(reloaded?.pendingRawContent).toBeUndefined();
+    expect(reloaded?.conflict).toBeNull();
+    expect(reloaded?.baseHash).toBe("H2");
+    expect(reloaded?.document.bodyMarkdown).toBe("External disk edit");
+    expect(reloaded?.revision).toBe(1);
+
+    // Flushing afterwards must be a no-op so stale edits cannot overwrite disk
+    vi.mocked(tauri.saveNote).mockClear();
+    await useEditorStore.getState().flushPendingSave(relPath);
+    expect(tauri.saveNote).not.toHaveBeenCalled();
+  });
+
+  it("detects external disk conflict instead of rebasing baseHash when reactivating a dirty tab", () => {
+    const relPath = "Notes/DirtyTab.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "Original"));
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "Unsaved local edit" });
+
+    // Switch back to dirty tab when disk file has changed to H2
+    useEditorStore
+      .getState()
+      .setActiveDocument(makeNoteDoc(relPath, "H2", "External disk edit"));
+
+    const session = useEditorStore.getState().documentsByPath[relPath];
+    expect(session?.baseHash).toBe("H1");
+    expect(session?.isDirty).toBe(true);
+    expect(session?.pendingBodyMarkdown).toBe("Unsaved local edit");
+    expect(session?.conflict).toEqual({
+      diskHash: "H2",
+      diskContent: "---\nstatus: To Do\n---\nExternal disk edit",
+    });
+  });
+
+  it("does not resurrect stale v1 payload over newer v2 when overlapping S1 fails", async () => {
+    const relPath = "Notes/Overlap.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "v0"));
+
+    let rejectS1!: (err: unknown) => void;
+    vi.mocked(tauri.saveNote)
+      .mockImplementationOnce(
+        () =>
+          new Promise<SaveNoteResult>((_resolve, reject) => {
+            rejectS1 = reject;
+          })
+      )
+      .mockResolvedValueOnce({
+        contentHash: "H2",
+        updatedAt: "2026-12-07T00:05:00Z",
+        id: "note-1",
+      });
+
+    // S1 (v1) starts flushing
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "v1" });
+    const s1Promise = useEditorStore.getState().flushPendingSave(relPath);
+
+    // S2 (v2) is scheduled and queued behind S1 before S1 fails
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "v2" });
+    const s2Promise = useEditorStore.getState().flushPendingSave(relPath);
+
+    await vi.runAllTicks();
+    rejectS1({ code: "IO_ERROR", message: "Transient S1 failure" });
+
+    await expect(s1Promise).rejects.toMatchObject({ code: "IO_ERROR" });
+    await s2Promise;
+
+    expect(tauri.saveNote).toHaveBeenCalledTimes(2);
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(1, relPath, "H1", { bodyMarkdown: "v1" });
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(2, relPath, "H1", { bodyMarkdown: "v2" });
+
+    const session = useEditorStore.getState().documentsByPath[relPath];
+    expect(session?.baseHash).toBe("H2");
+    expect(session?.isDirty).toBe(false);
+
+    // Subsequent flush must NOT resurrect stale v1
+    await useEditorStore.getState().flushPendingSave(relPath);
+    expect(tauri.saveNote).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("taskStore sequential inline task queue", () => {
@@ -226,5 +334,76 @@ describe("taskStore sequential inline task queue", () => {
     // 4-second Undo toast auto-dismisses
     vi.advanceTimersByTime(4000);
     expect(useTaskStore.getState().activeToast).toBeNull();
+  });
+
+  it("syncs open clean editorStore document after toggleInlineTask and updateTaskProperties", async () => {
+    const relPath = "Daily/2026-12-07.md";
+    const otherOpenPath = "Notes/Other.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "- [ ] Buy milk"));
+    useEditorStore
+      .getState()
+      .setActiveDocument(makeNoteDoc(otherOpenPath, "HO1", "Keep me active"));
+
+    const taskItem: TaskItem = {
+      kind: "inline",
+      pageId: "p1",
+      relPath,
+      pageTitle: "2026-12-07",
+      lineIndex: 0,
+      title: "Buy milk",
+      status: "To Do",
+      isDone: false,
+      priority: null,
+      dueDate: null,
+      reminderAt: null,
+      tags: [],
+      contentHash: "H1",
+    };
+    const pageItem: TaskItem = {
+      kind: "page",
+      pageId: "p1",
+      relPath,
+      pageTitle: "2026-12-07",
+      title: "2026-12-07",
+      status: "To Do",
+      isDone: false,
+      priority: null,
+      dueDate: null,
+      reminderAt: null,
+      tags: [],
+      contentHash: "H2",
+    };
+
+    useTaskStore.setState({ tasks: [taskItem, pageItem] });
+
+    vi.mocked(tauri.toggleInlineTask).mockResolvedValueOnce({
+      newContentHash: "H2",
+      isDone: true,
+    });
+    vi.mocked(tauri.readNote)
+      .mockResolvedValueOnce(makeNoteDoc(relPath, "H2", "- [x] Buy milk"))
+      .mockResolvedValueOnce({
+        ...makeNoteDoc(relPath, "H3", "- [x] Buy milk"),
+        frontmatter: { status: "Done" },
+      });
+    vi.mocked(tauri.updateNoteProperties).mockResolvedValueOnce({
+      contentHash: "H3",
+      updatedAt: "2026-12-07T01:00:00Z",
+      id: "p1",
+    });
+
+    await useTaskStore.getState().toggleInlineTask(relPath, 0);
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H2");
+    expect(useEditorStore.getState().documentsByPath[relPath]?.document.bodyMarkdown).toBe(
+      "- [x] Buy milk"
+    );
+    expect(useEditorStore.getState().activeRelPath).toBe(otherOpenPath);
+
+    await useTaskStore.getState().updateTaskProperties(relPath, { status: "Done" });
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H3");
+    expect(useEditorStore.getState().documentsByPath[relPath]?.document.frontmatter.status).toBe(
+      "Done"
+    );
+    expect(useEditorStore.getState().activeRelPath).toBe(otherOpenPath);
   });
 });

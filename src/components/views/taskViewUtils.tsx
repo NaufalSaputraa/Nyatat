@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-virtual";
 import { FilePlus2, FileText } from "lucide-react";
 import type { Translations } from "../../i18n/en";
+import { isTaskStatusDone } from "../../lib/taskUtils";
 import {
   listTemplates,
   toggleInlineTask as ipcToggleInlineTask,
@@ -161,7 +162,7 @@ export function StatusRingIcon({
   size?: number;
 }) {
   const normalized = status.trim().toLowerCase();
-  const done = isDone || normalized === "done";
+  const done = isDone || isTaskStatusDone(status);
   const inProgress =
     !done && (normalized === "in progress" || normalized === "in_progress");
 

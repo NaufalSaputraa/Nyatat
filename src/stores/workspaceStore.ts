@@ -17,6 +17,7 @@ import type {
   WorkspaceInfo,
 } from "../types/ipc";
 import { useEditorStore } from "./editorStore";
+import { useTaskStore } from "./taskStore";
 
 export type ThemeMode = "light" | "dark" | "system";
 export type LanguageCode = "id" | "en";
@@ -88,7 +89,22 @@ interface WorkspaceState {
   reset: () => void;
 }
 
+type BufferedIndexProgress = {
+  processed: number;
+  total: number;
+  done: boolean;
+} | null;
+
 const seededWorkspaces = new Set<string>();
+let activeOpenSeq = 0;
+let inFlightOpenSeq: number | null = null;
+let bufferedIndexProgress: BufferedIndexProgress = null;
+
+function consumeBufferedIndexProgress(): BufferedIndexProgress {
+  const current = bufferedIndexProgress;
+  bufferedIndexProgress = null;
+  return current;
+}
 
 function resolveSystemTheme(): "light" | "dark" {
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
@@ -309,11 +325,21 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     openWorkspaceAt: async (path) => {
-      set({ error: null });
+      const myOpenSeq = ++activeOpenSeq;
+      inFlightOpenSeq = myOpenSeq;
+      bufferedIndexProgress = null;
+      set({ error: null, isIndexing: false, indexProgress: null });
       useEditorStore.getState().reset();
+      useTaskStore.getState().reset();
       try {
         const info = await openWorkspace(path);
+        if (activeOpenSeq !== myOpenSeq) {
+          return info;
+        }
         const cfg = await getAppConfig();
+        if (activeOpenSeq !== myOpenSeq) {
+          return info;
+        }
         const wsCfg = cfg.workspaceConfig;
         const theme: ThemeMode =
           wsCfg?.theme === "dark" || wsCfg?.theme === "system"
@@ -322,15 +348,39 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         applyThemeToDocument(theme);
 
         const tree = await getWorkspaceTree();
+        if (activeOpenSeq !== myOpenSeq) {
+          return info;
+        }
+
+        const pendingProgress = consumeBufferedIndexProgress();
+        inFlightOpenSeq = null;
+
+        const scanAlreadyDone = pendingProgress?.done === true;
+        const effectiveIsIndexing = scanAlreadyDone ? false : info.isIndexing;
+        const effectiveTotalPages = scanAlreadyDone
+          ? pendingProgress.total
+          : info.totalPages;
+        const resolvedInfo: WorkspaceInfo = {
+          ...info,
+          totalPages: effectiveTotalPages,
+          isIndexing: effectiveIsIndexing,
+        };
+
         set({
-          workspaceInfo: info,
+          workspaceInfo: resolvedInfo,
           tree,
           pinnedPaths: wsCfg?.pinnedPaths ?? [],
           folderViews: wsCfg?.folderViews ?? {},
           minimizeToTray: wsCfg?.minimizeToTray ?? cfg.minimizeToTray,
           theme,
-          isIndexing: info.isIndexing,
-          indexProgress: null,
+          isIndexing: effectiveIsIndexing,
+          indexProgress:
+            pendingProgress && !pendingProgress.done
+              ? {
+                  processed: pendingProgress.processed,
+                  total: pendingProgress.total,
+                }
+              : null,
           tabs: [],
           activeTabId: null,
           history: [],
@@ -338,13 +388,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           sidePeekRelPath: null,
         });
 
-        if (!info.isIndexing && info.totalPages === 0 && countTreeFiles(tree) === 0) {
-          const seeded = await seedStarterWorkspaceIfEmpty(info.rootPath);
+        if (
+          !effectiveIsIndexing &&
+          effectiveTotalPages === 0 &&
+          countTreeFiles(tree) === 0
+        ) {
+          const seeded = await seedStarterWorkspaceIfEmpty(resolvedInfo.rootPath);
           if (seeded) {
             const refreshedTree = await getWorkspaceTree();
             set({ tree: refreshedTree });
             await get().openNoteTab("Mulai di Sini.md", "Mulai di Sini");
-            return info;
+            return resolvedInfo;
           }
         }
 
@@ -356,9 +410,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           }
         }
 
-        return info;
+        return resolvedInfo;
       } catch (err) {
-        set({ error: formatAppError(err) });
+        if (inFlightOpenSeq === myOpenSeq) {
+          inFlightOpenSeq = null;
+          bufferedIndexProgress = null;
+        }
+        set({
+          error: formatAppError(err),
+          isIndexing: false,
+          indexProgress: null,
+        });
         throw err;
       }
     },
@@ -370,6 +432,17 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     handleIndexProgress: async (processed, total, done) => {
+      if (inFlightOpenSeq !== null) {
+        if (!(bufferedIndexProgress?.done && !done)) {
+          bufferedIndexProgress = { processed, total, done };
+        }
+        set({
+          isIndexing: !done,
+          indexProgress: done ? null : { processed, total },
+        });
+        return;
+      }
+
       set({
         isIndexing: !done,
         indexProgress: done ? null : { processed, total },
@@ -680,6 +753,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     reset: () => {
+      activeOpenSeq += 1;
+      inFlightOpenSeq = null;
+      bufferedIndexProgress = null;
+      seededWorkspaces.clear();
       set({
         workspaceInfo: null,
         tree: [],

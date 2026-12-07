@@ -12,6 +12,11 @@ import {
 } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
+import {
+  formatReminderTime,
+  fromLocalDatetimeInputValue,
+  toLocalDatetimeInputValue,
+} from "../../lib/dateUtils";
 import { formatAppError, parseSmartInput, smartCapture } from "../../lib/tauri";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -25,21 +30,6 @@ export interface SmartInputModalProps {
 
 const PRIORITY_CYCLE: Array<Priority | null> = ["high", "medium", "low", null];
 const QUICK_FOLDERS = ["Tasks", "Inbox", "Daily"] as const;
-
-function toLocalDatetimeInputValue(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function formatReminderTime(iso: string | null): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
 
 export function SmartInputModal({
   isOpen,
@@ -467,13 +457,22 @@ export function SmartInputModal({
                       value={toLocalDatetimeInputValue(preview.reminderAt)}
                       onChange={(e) => {
                         const raw = e.target.value;
-                        const iso = raw ? new Date(raw).toISOString() : null;
+                        if (!raw.trim()) {
+                          setPreview((prev) =>
+                            prev ? { ...prev, reminderAt: null } : prev
+                          );
+                          return;
+                        }
+                        const iso = fromLocalDatetimeInputValue(raw);
+                        if (!iso) {
+                          return;
+                        }
                         setPreview((prev) =>
                           prev
                             ? {
                                 ...prev,
                                 reminderAt: iso,
-                                dueDate: raw ? raw.slice(0, 10) : prev.dueDate,
+                                dueDate: raw.slice(0, 10),
                               }
                             : prev
                         );

@@ -409,6 +409,38 @@ fn rewrite_wikilinks_across_workspace(
     Ok(total_updated)
 }
 
+fn sync_frontmatter_title_if_needed(
+    raw_content: &str,
+    rel_path: &str,
+    display_title: &str,
+    force_title: bool,
+) -> Result<Option<String>, AppError> {
+    let parsed = parse_note_content(rel_path, raw_content);
+    let has_title_key = parsed.frontmatter.contains_key("title");
+    let fm_title_differs = parsed
+        .frontmatter
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        != Some(display_title);
+
+    if !(force_title || has_title_key) || !fm_title_differs {
+        return Ok(None);
+    }
+
+    let mut patch = serde_json::Map::new();
+    patch.insert(
+        "title".to_string(),
+        serde_json::Value::String(display_title.to_string()),
+    );
+    let patched_fm =
+        apply_frontmatter_patch(parsed.raw_frontmatter.as_deref().unwrap_or(""), &patch)?;
+    Ok(Some(stitch_doc_save(
+        (!patched_fm.is_empty()).then_some(patched_fm.as_str()),
+        &parsed.body_markdown,
+    )))
+}
+
 pub fn rename_note_impl(
     ws: &WorkspaceState,
     old_rel_path: &str,
@@ -427,6 +459,15 @@ pub fn rename_note_impl(
     let new_abs = resolve_safe_path(&ws.root, &sanitized_new_rel, false)?;
 
     if old_rel_path == sanitized_new_rel {
+        let current_content = read_note_raw(&old_abs)?;
+        if let Some(updated_content) = sync_frontmatter_title_if_needed(
+            &current_content,
+            &sanitized_new_rel,
+            &display_title,
+            had_illegal,
+        )? {
+            write_and_index_note(ws, &sanitized_new_rel, &old_abs, &updated_content, false)?;
+        }
         return Ok(RenameResult {
             new_rel_path: sanitized_new_rel,
             updated_links: 0,
@@ -436,19 +477,13 @@ pub fn rename_note_impl(
     atomic_rename_file(&old_abs, &new_abs)?;
 
     let mut final_content = read_note_raw(&new_abs)?;
-    if had_illegal {
-        let parsed = parse_note_content(&sanitized_new_rel, &final_content);
-        let mut patch = serde_json::Map::new();
-        patch.insert(
-            "title".to_string(),
-            serde_json::Value::String(display_title),
-        );
-        let patched_fm =
-            apply_frontmatter_patch(parsed.raw_frontmatter.as_deref().unwrap_or(""), &patch)?;
-        final_content = stitch_doc_save(
-            (!patched_fm.is_empty()).then_some(patched_fm.as_str()),
-            &parsed.body_markdown,
-        );
+    if let Some(updated_content) = sync_frontmatter_title_if_needed(
+        &final_content,
+        &sanitized_new_rel,
+        &display_title,
+        had_illegal,
+    )? {
+        final_content = updated_content;
         atomic_write_lf(&new_abs, &final_content)?;
     }
 
@@ -1085,5 +1120,58 @@ mod tests {
             rename_note_impl(&vault.ws, "Q - Review.md", "C:evil.md"),
             Err(AppError::InvalidPath(_))
         ));
+    }
+
+    #[test]
+    fn test_rename_note_updates_existing_frontmatter_title_without_polluting_plain_notes() {
+        let vault = TestVault::new();
+
+        // 1. Note with frontmatter `title: Old` must update `title: New` on rename
+        let with_title = "---\ntitle: Old\nstatus: To Do\n---\nBody content\n";
+        atomic_write_lf(&vault.ws.root.join("Notes/Old.md"), with_title).unwrap();
+        let res = rename_note_impl(&vault.ws, "Notes/Old.md", "Notes/New.md").unwrap();
+        assert_eq!(res.new_rel_path, "Notes/New.md");
+        let doc = read_note_impl(&vault.ws, "Notes/New.md").unwrap();
+        assert_eq!(doc.title, "New");
+        assert_eq!(
+            doc.frontmatter.get("title").and_then(|v| v.as_str()),
+            Some("New")
+        );
+        assert_eq!(
+            doc.frontmatter.get("status").and_then(|v| v.as_str()),
+            Some("To Do")
+        );
+
+        // 2. Same-path rename still syncs mismatched frontmatter `title`
+        atomic_write_lf(
+            &vault.ws.root.join("Notes/Same.md"),
+            "---\ntitle: Stale Title\n---\nBody\n",
+        )
+        .unwrap();
+        rename_note_impl(&vault.ws, "Notes/Same.md", "Notes/Same.md").unwrap();
+        let same_doc = read_note_impl(&vault.ws, "Notes/Same.md").unwrap();
+        assert_eq!(same_doc.title, "Same");
+        assert_eq!(
+            same_doc.frontmatter.get("title").and_then(|v| v.as_str()),
+            Some("Same")
+        );
+
+        // 3. Note with frontmatter lacking `title` must NOT have `title:` injected
+        atomic_write_lf(
+            &vault.ws.root.join("Notes/TaskA.md"),
+            "---\nstatus: To Do\n---\nBody\n",
+        )
+        .unwrap();
+        rename_note_impl(&vault.ws, "Notes/TaskA.md", "Notes/TaskB.md").unwrap();
+        let task_doc = read_note_impl(&vault.ws, "Notes/TaskB.md").unwrap();
+        assert_eq!(task_doc.title, "TaskB");
+        assert!(!task_doc.frontmatter.contains_key("title"));
+
+        // 4. Plain markdown note must remain frontmatter-free
+        atomic_write_lf(&vault.ws.root.join("PlainA.md"), "# Plain\nText\n").unwrap();
+        rename_note_impl(&vault.ws, "PlainA.md", "PlainB.md").unwrap();
+        let plain_doc = read_note_impl(&vault.ws, "PlainB.md").unwrap();
+        assert!(!plain_doc.has_frontmatter);
+        assert!(!plain_doc.raw_content.contains("---"));
     }
 }

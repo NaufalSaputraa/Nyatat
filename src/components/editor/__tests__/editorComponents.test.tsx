@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import * as tauri from "../../../lib/tauri";
+import { fromLocalDatetimeInputValue, toLocalDatetimeInputValue } from "../../../lib/dateUtils";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useWorkspaceStore } from "../../../stores/workspaceStore";
 import type { NoteDocument } from "../../../types/ipc";
@@ -319,5 +320,107 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
     const option = screen.getByRole("option", { name: /toggle details/i });
     fireEvent.mouseDown(option);
     expect(onSelect).toHaveBeenCalledWith(filtered[0]);
+  });
+
+  it("PropertiesPanel converts reminder_at between UTC RFC3339 and local datetime-local", async () => {
+    const utcReminder = "2026-12-08T02:00:00Z";
+    const doc = makeDoc({
+      frontmatter: {
+        status: "To Do",
+        reminder_at: utcReminder,
+      },
+    });
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.updateNoteProperties).mockResolvedValue({
+      contentHash: "H2",
+      updatedAt: "2026-12-07T00:01:00Z",
+      id: "note-1",
+    });
+
+    render(
+      <PropertiesPanel relPath={doc.relPath} frontmatter={doc.frontmatter} />
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /expand properties/i })
+    );
+
+    const reminderInput = screen.getByLabelText("Reminder") as HTMLInputElement;
+    expect(reminderInput.value).toBe(toLocalDatetimeInputValue(utcReminder));
+
+    const nextLocal = "2026-12-08T10:30";
+    fireEvent.change(reminderInput, { target: { value: nextLocal } });
+
+    await waitFor(() =>
+      expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
+        doc.relPath,
+        { reminder_at: fromLocalDatetimeInputValue(nextLocal) },
+        "H1"
+      )
+    );
+  });
+
+  it("TiptapEditor Reload from disk clears dirty edits and re-hydrates external disk content", async () => {
+    const doc = makeDoc({ bodyMarkdown: "Initial body", contentHash: "H1" });
+    useEditorStore.getState().setActiveDocument(doc);
+    useEditorStore.getState().scheduleSaveNote(doc.relPath, {
+      bodyMarkdown: "Stale local draft",
+    });
+
+    vi.mocked(tauri.saveNote).mockRejectedValueOnce({
+      code: "CONFLICT_DETECTED",
+      message: "External change",
+      diskHash: "H2",
+      diskContent: "---\nstatus: To Do\n---\nFresh disk body",
+    });
+
+    await expect(
+      useEditorStore.getState().flushPendingSave(doc.relPath)
+    ).rejects.toMatchObject({ code: "CONFLICT_DETECTED" });
+
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeDoc({ bodyMarkdown: "Fresh disk body", contentHash: "H2" })
+    );
+
+    const { container } = render(<TiptapEditor relPath={doc.relPath} />);
+    const reloadBtn = screen.getByRole("button", { name: /reload from disk/i });
+    fireEvent.click(reloadBtn);
+
+    await waitFor(() => {
+      expect(tauri.readNote).toHaveBeenCalledWith(doc.relPath);
+      expect(
+        useEditorStore.getState().documentsByPath[doc.relPath]?.isDirty
+      ).toBe(false);
+      expect(
+        useEditorStore.getState().documentsByPath[doc.relPath]?.conflict
+      ).toBeNull();
+      expect(container.textContent).toContain("Fresh disk body");
+    });
+  });
+
+  it("TiptapEditor handleReplaceOne inserts literal text instead of parsing HTML tags", async () => {
+    const doc = makeDoc({ bodyMarkdown: "Hello Alpha world" });
+    useEditorStore.getState().setActiveDocument(doc);
+
+    const { container } = render(<TiptapEditor relPath={doc.relPath} />);
+    const editorRoot = screen.getByTestId("nyatat-editor");
+
+    fireEvent.keyDown(editorRoot, { key: "h", ctrlKey: true });
+    const findInput = screen.getByPlaceholderText(/find in note/i);
+    fireEvent.change(findInput, { target: { value: "Alpha" } });
+
+    await waitFor(() => {
+      expect(screen.getByText("1/1")).toBeInTheDocument();
+    });
+
+    const replaceInput = screen.getByPlaceholderText(/replace with/i);
+    fireEvent.change(replaceInput, { target: { value: "<b>literal</b>" } });
+    fireEvent.keyDown(replaceInput, { key: "Enter" });
+
+    await waitFor(() => {
+      const proseMirror = container.querySelector(".ProseMirror");
+      expect(proseMirror?.textContent).toContain("Hello <b>literal</b> world");
+      expect(container.querySelector(".ProseMirror b")).toBeNull();
+    });
   });
 });

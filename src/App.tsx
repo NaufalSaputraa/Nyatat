@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { SmartInputModal } from "./components/capture/SmartInputModal";
 import { AppShell } from "./components/layout/AppShell";
+import { ErrorBoundary } from "./components/layout/ErrorBoundary";
 import { CommandPaletteModal } from "./components/search/CommandPaletteModal";
 import { en } from "./i18n/en";
 import { id } from "./i18n/id";
@@ -103,14 +104,26 @@ export function App() {
           setCommandPaletteOpen(true);
         }}
       />
-      <SmartInputModal
-        isOpen={smartInputOpen}
-        onClose={() => setSmartInputOpen(false)}
-      />
-      <CommandPaletteModal
-        isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-      />
+      <ErrorBoundary
+        label="Smart Input"
+        overlay
+        onReset={() => setSmartInputOpen(false)}
+      >
+        <SmartInputModal
+          isOpen={smartInputOpen}
+          onClose={() => setSmartInputOpen(false)}
+        />
+      </ErrorBoundary>
+      <ErrorBoundary
+        label="Command Palette"
+        overlay
+        onReset={() => setCommandPaletteOpen(false)}
+      >
+        <CommandPaletteModal
+          isOpen={commandPaletteOpen}
+          onClose={() => setCommandPaletteOpen(false)}
+        />
+      </ErrorBoundary>
     </>
   );
 }

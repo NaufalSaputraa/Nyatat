@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isTaskStatusDone } from "../lib/taskUtils";
 import {
   formatAppError,
   listAllTasks,
@@ -7,6 +8,7 @@ import {
   updateNoteProperties as ipcUpdateNoteProperties,
 } from "../lib/tauri";
 import type { Priority, TaskItem, ToggleTaskResult } from "../types/ipc";
+import { useEditorStore } from "./editorStore";
 
 export const UNDO_TOAST_DURATION_MS = 4000;
 
@@ -198,7 +200,7 @@ function propagateHashAndProperties(
           : item.status;
     const nextDone =
       "status" in patch
-        ? nextStatus.trim().toLowerCase() === "done"
+        ? isTaskStatusDone(nextStatus)
         : item.isDone;
     const nextPriority: Priority | null =
       "priority" in patch
@@ -349,6 +351,10 @@ export const useTaskStore = create<TaskState>((set, get) => ({
           }, UNDO_TOAST_DURATION_MS);
         }
 
+        await useEditorStore
+          .getState()
+          .syncAfterExternalMutation(relPath, result.newContentHash);
+
         return result;
       } catch (err) {
         set({ error: formatAppError(err) });
@@ -439,6 +445,10 @@ export const useTaskStore = create<TaskState>((set, get) => ({
             }
           }, UNDO_TOAST_DURATION_MS);
         }
+
+        await useEditorStore
+          .getState()
+          .syncAfterExternalMutation(relPath, result.contentHash);
 
         return result.contentHash;
       } catch (err) {

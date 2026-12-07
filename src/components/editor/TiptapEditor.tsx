@@ -111,7 +111,7 @@ function resolveCaretCoords(editor: Editor, pos: number): { top: number; left: n
 export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
   const session = useEditorStore((s) => s.documentsByPath[relPath]);
   const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
-  const openNote = useEditorStore((s) => s.openNote);
+  const reloadNoteFromDisk = useEditorStore((s) => s.reloadNoteFromDisk);
   const language = useWorkspaceStore((s) => s.language);
   const folderViews = useWorkspaceStore((s) => s.folderViews);
 
@@ -449,6 +449,7 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
 
   // Sync external document reloads (e.g. conflict reload or tab refresh when not dirty)
   const docHash = session?.baseHash;
+  const docRevision = session?.revision ?? 0;
   const isDirty = session?.isDirty ?? false;
   useEffect(() => {
     if (!editor || isDirty) {
@@ -463,9 +464,9 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
         emitUpdate: false,
       });
       isApplyingExternalRef.current = false;
-      setRawDraft(latestMarkdown);
     }
-  }, [doc?.bodyMarkdown, docHash, editor, isDirty]);
+    setRawDraft((prev) => (prev === latestMarkdown ? prev : latestMarkdown));
+  }, [doc?.bodyMarkdown, docHash, docRevision, editor, isDirty]);
 
   // Toggle between Doc and Raw mode cleanly
   const toggleEditorMode = useCallback(() => {
@@ -588,11 +589,9 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
     if (editor) {
       const target = docMatches[safeActiveIndex];
       if (!target) return;
-      editor
-        .chain()
-        .focus()
-        .insertContentAt({ from: target.from, to: target.to }, replaceText)
-        .run();
+      editor.view.dispatch(
+        editor.state.tr.insertText(replaceText, target.from, target.to)
+      );
       setDocSearchRevision((r) => r + 1);
     }
   };
@@ -773,7 +772,7 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
           </div>
           <button
             type="button"
-            onClick={() => void openNote(relPath)}
+            onClick={() => void reloadNoteFromDisk(relPath)}
             className="rounded border px-2 py-0.5 font-semibold hover:bg-[var(--bg-hover)]"
             style={{ borderColor: "var(--danger)" }}
           >

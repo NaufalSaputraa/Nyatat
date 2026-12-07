@@ -4,33 +4,53 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Copy,
   GripVertical,
   Search,
   Trash2,
+  X,
 } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import {
   FIND_REPLACE_PLUGIN_KEY,
   applyUrlSmartPaste,
+  countFrontmatterLines,
   createNyatatExtensions,
+  findInlineTaskLineIndexInNote,
   findMatchesInDoc,
   sanitizeHtml,
   serializeEditorMarkdown,
 } from "../../lib/markdown";
-import { openSafeExternalUrl, saveAsset } from "../../lib/tauri";
+import {
+  formatAppError,
+  openSafeExternalUrl,
+  readNote,
+  resolveWikilink,
+  saveAsset,
+  searchNotes,
+} from "../../lib/tauri";
 import { useEditorStore } from "../../stores/editorStore";
+import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import type { FileTreeNode } from "../../types/ipc";
+import { BacklinksPanel } from "./BacklinksPanel";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { PageHeader } from "./PageHeader";
 import { PropertiesPanel } from "./PropertiesPanel";
 import {
   SlashMenu,
+  buildConvertToTaskSlashCommand,
   buildSlashCommands,
   filterSlashCommands,
   type SlashCommandItem,
 } from "./SlashMenu";
+import {
+  WikiLinkAutocomplete,
+  buildWikiLinkDisplayItems,
+  type WikiLinkCandidate,
+} from "./WikiLinkAutocomplete";
 
 export type EditorMode = "doc" | "raw";
 
@@ -42,6 +62,112 @@ interface SlashState {
   selectedIndex: number;
 }
 
+interface WikiLinkMenuState {
+  isOpen: boolean;
+  query: string;
+  range: { from: number; to: number };
+  position: { top: number; left: number };
+  selectedIndex: number;
+  items: WikiLinkCandidate[];
+}
+
+function flattenTreeNotes(
+  nodes: FileTreeNode[],
+  out: WikiLinkCandidate[] = []
+): WikiLinkCandidate[] {
+  for (const node of nodes) {
+    if (node.isDir) {
+      if (node.children) {
+        flattenTreeNotes(node.children, out);
+      }
+    } else {
+      const target = node.relPath.replace(/\.md$/i, "");
+      const title = node.name.replace(/\.md$/i, "") || target;
+      out.push({
+        id: `tree:${node.relPath}`,
+        target,
+        title,
+        relPath: node.relPath,
+      });
+    }
+  }
+  return out;
+}
+
+function filterTreeCandidates(
+  tree: FileTreeNode[],
+  query: string
+): WikiLinkCandidate[] {
+  const all = flattenTreeNotes(tree);
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    return all.slice(0, 12);
+  }
+  return all
+    .filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.relPath.toLowerCase().includes(q)
+    )
+    .slice(0, 12);
+}
+
+function findTaskItemInfoAtSelection(
+  editorInstance: Editor,
+  fallbackPos?: number
+): { pos: number; ordinal: number } | null {
+  const { doc, selection } = editorInstance.state;
+  let targetPos: number | null = null;
+
+  const { $from } = selection;
+  for (let d = $from.depth; d >= 0; d -= 1) {
+    if ($from.node(d).type.name === "taskItem") {
+      targetPos = $from.before(d);
+      break;
+    }
+  }
+
+  if (
+    targetPos === null &&
+    typeof fallbackPos === "number" &&
+    fallbackPos >= 0
+  ) {
+    const nodeAtPos = doc.nodeAt(fallbackPos);
+    if (nodeAtPos?.type.name === "taskItem") {
+      targetPos = fallbackPos;
+    } else if (
+      nodeAtPos?.type.name === "taskList" &&
+      nodeAtPos.childCount > 0
+    ) {
+      targetPos = fallbackPos + 1;
+    }
+  }
+
+  if (targetPos === null) {
+    return null;
+  }
+
+  let ordinal = 0;
+  let foundOrdinal: number | null = null;
+  doc.descendants((node, pos) => {
+    if (foundOrdinal !== null) {
+      return false;
+    }
+    if (node.type.name === "taskItem") {
+      if (pos === targetPos) {
+        foundOrdinal = ordinal;
+        return false;
+      }
+      ordinal += 1;
+    }
+    return true;
+  });
+
+  return foundOrdinal !== null
+    ? { pos: targetPos, ordinal: foundOrdinal }
+    : null;
+}
+
 interface RawMatchRange {
   from: number;
   to: number;
@@ -50,6 +176,7 @@ interface RawMatchRange {
 interface TiptapEditorProps {
   relPath: string;
   compact?: boolean;
+  onEditorReady?: (editor: Editor) => void;
 }
 
 function findRawMatches(
@@ -108,7 +235,11 @@ function resolveCaretCoords(editor: Editor, pos: number): { top: number; left: n
   }
 }
 
-export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
+export function TiptapEditor({
+  relPath,
+  compact = false,
+  onEditorReady,
+}: TiptapEditorProps) {
   const session = useEditorStore((s) => s.documentsByPath[relPath]);
   const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
   const reloadNoteFromDisk = useEditorStore((s) => s.reloadNoteFromDisk);
@@ -137,6 +268,19 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
     position: { top: 0, left: 0 },
     selectedIndex: 0,
   });
+  const [wikiLinkState, setWikiLinkState] = useState<WikiLinkMenuState>({
+    isOpen: false,
+    query: "",
+    range: { from: 0, to: 0 },
+    position: { top: 0, left: 0 },
+    selectedIndex: 0,
+    items: [],
+  });
+  const [unresolvedWikiLink, setUnresolvedWikiLink] = useState<string | null>(
+    null
+  );
+  const [isCursorOnTaskItem, setIsCursorOnTaskItem] = useState(false);
+  const [convertingTask, setConvertingTask] = useState(false);
 
   const [hoveredBlock, setHoveredBlock] = useState<{
     node: ProseMirrorNode | null;
@@ -150,10 +294,140 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<Editor | null>(null);
   const blockMenuWrapperRef = useRef<HTMLDivElement | null>(null);
+  const wikiSearchSeqRef = useRef(0);
   const slashStateRef = useRef(slashState);
   slashStateRef.current = slashState;
+  const wikiLinkStateRef = useRef(wikiLinkState);
+  wikiLinkStateRef.current = wikiLinkState;
 
-  const allSlashCommands = useMemo(() => buildSlashCommands(copy), [copy]);
+  const wikiLinkDisplayItems = useMemo(
+    () => buildWikiLinkDisplayItems(wikiLinkState.items, wikiLinkState.query),
+    [wikiLinkState.items, wikiLinkState.query]
+  );
+  const wikiLinkDisplayItemsRef = useRef(wikiLinkDisplayItems);
+  wikiLinkDisplayItemsRef.current = wikiLinkDisplayItems;
+
+  const closeWikiLinkMenu = useCallback(() => {
+    wikiSearchSeqRef.current += 1;
+    setWikiLinkState((prev) =>
+      prev.isOpen
+        ? { ...prev, isOpen: false, query: "", selectedIndex: 0, items: [] }
+        : prev
+    );
+  }, []);
+
+  const executeWikiLinkSelect = useCallback(
+    (editorInstance: Editor, candidate: WikiLinkCandidate) => {
+      const range = wikiLinkStateRef.current.range;
+      closeWikiLinkMenu();
+      editorInstance
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: "nyatatWikiLink",
+          attrs: {
+            target: candidate.target,
+            heading: null,
+            alias: null,
+          },
+        })
+        .run();
+    },
+    [closeWikiLinkMenu]
+  );
+
+  const openOrPromptWikilink = useCallback(async (targetRaw: string) => {
+    const trimmed = targetRaw.trim();
+    if (!trimmed) {
+      return;
+    }
+    setUnresolvedWikiLink(null);
+    setAssetError(null);
+    try {
+      const resolved = await Promise.resolve(resolveWikilink(trimmed));
+      if (resolved?.relPath) {
+        await useWorkspaceStore.getState().openNoteTab(resolved.relPath);
+        return;
+      }
+      setUnresolvedWikiLink(trimmed);
+    } catch (err) {
+      setAssetError(formatAppError(err));
+    }
+  }, []);
+
+  const handleConvertInlineTask = useCallback(
+    async (fallbackPos?: number) => {
+      const activeEditor = editorRef.current;
+      if (!activeEditor || convertingTask) {
+        return;
+      }
+      const taskInfo = findTaskItemInfoAtSelection(activeEditor, fallbackPos);
+      if (!taskInfo) {
+        return;
+      }
+
+      setConvertingTask(true);
+      setAssetError(null);
+      try {
+        await useEditorStore.getState().flushPendingSave(relPath);
+        const freshDoc = await Promise.resolve(readNote(relPath)).catch(
+          () => null
+        );
+        const sessionDoc =
+          useEditorStore.getState().documentsByPath[relPath]?.document;
+        let lineIndex: number | null = null;
+        let expectedHash: string | undefined;
+        if (freshDoc?.rawContent) {
+          useEditorStore.getState().syncExternalHash(relPath, freshDoc.contentHash);
+          expectedHash = freshDoc.contentHash;
+          lineIndex = findInlineTaskLineIndexInNote(
+            freshDoc.rawContent,
+            taskInfo.ordinal
+          );
+        } else {
+          expectedHash =
+            useEditorStore.getState().documentsByPath[relPath]?.baseHash;
+          const fmLines = countFrontmatterLines(sessionDoc?.rawContent ?? "");
+          const syntheticPrefix =
+            fmLines >= 2
+              ? `---\n${Array.from({ length: Math.max(0, fmLines - 2) }, () => "k: v").join("\n")}\n---\n`
+              : "";
+          const bodyMd = serializeEditorMarkdown(activeEditor);
+          lineIndex = findInlineTaskLineIndexInNote(
+            `${syntheticPrefix}${bodyMd}`,
+            taskInfo.ordinal
+          );
+        }
+        if (lineIndex === null) {
+          return;
+        }
+        await useTaskStore
+          .getState()
+          .convertInlineTaskToPage(relPath, lineIndex, { expectedHash });
+      } catch (err) {
+        setAssetError(formatAppError(err));
+      } finally {
+        setConvertingTask(false);
+      }
+    },
+    [convertingTask, relPath]
+  );
+  const handleConvertInlineTaskRef = useRef(handleConvertInlineTask);
+  handleConvertInlineTaskRef.current = handleConvertInlineTask;
+
+  const allSlashCommands = useMemo(() => {
+    const base = buildSlashCommands(copy);
+    if (!isCursorOnTaskItem) {
+      return base;
+    }
+    return [
+      ...base,
+      buildConvertToTaskSlashCommand(copy, () => {
+        void handleConvertInlineTaskRef.current();
+      }),
+    ];
+  }, [copy, isCursorOnTaskItem]);
   const filteredSlashCommands = useMemo(
     () => filterSlashCommands(allSlashCommands, slashState.query),
     [allSlashCommands, slashState.query]
@@ -166,6 +440,118 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
       prev.isOpen ? { ...prev, isOpen: false, query: "", selectedIndex: 0 } : prev
     );
   }, []);
+
+  const syncCaretTriggers = useCallback(
+    (activeEditor: Editor) => {
+      setIsCursorOnTaskItem(activeEditor.isActive("taskItem"));
+      const { selection } = activeEditor.state;
+      if (!selection.empty) {
+        closeSlashMenu();
+        closeWikiLinkMenu();
+        return;
+      }
+      const { $from } = selection;
+      if (
+        $from.parent.type.spec.code ||
+        $from.marks().some((m) => m.type.spec.code)
+      ) {
+        closeSlashMenu();
+        closeWikiLinkMenu();
+        return;
+      }
+
+      const textBefore = $from.parent.textBetween(
+        0,
+        $from.parentOffset,
+        "\n",
+        "\uFFFC"
+      );
+
+      const wikiMatch = textBefore.match(/\[\[([^[\]\n]*)$/);
+      if (wikiMatch) {
+        closeSlashMenu();
+        const query = wikiMatch[1] ?? "";
+        const range = {
+          from: selection.from - wikiMatch[0].length,
+          to: selection.from,
+        };
+        const position = resolveCaretCoords(activeEditor, selection.from);
+        const treeMatches = filterTreeCandidates(
+          useWorkspaceStore.getState().tree,
+          query
+        );
+        const seq = ++wikiSearchSeqRef.current;
+
+        setWikiLinkState((prev) => ({
+          isOpen: true,
+          query,
+          range,
+          position,
+          selectedIndex: prev.query === query ? prev.selectedIndex : 0,
+          items: treeMatches,
+        }));
+
+        void Promise.resolve(searchNotes(query, null, null, 12))
+          .then((hits) => {
+            if (wikiSearchSeqRef.current !== seq) {
+              return;
+            }
+            const merged: WikiLinkCandidate[] = [];
+            const seen = new Set<string>();
+            if (Array.isArray(hits)) {
+              for (const hit of hits) {
+                if (seen.has(hit.relPath)) continue;
+                seen.add(hit.relPath);
+                merged.push({
+                  id: hit.pageId,
+                  target: hit.relPath.replace(/\.md$/i, ""),
+                  title: hit.title,
+                  relPath: hit.relPath,
+                });
+              }
+            }
+            for (const item of treeMatches) {
+              if (!seen.has(item.relPath)) {
+                seen.add(item.relPath);
+                merged.push(item);
+              }
+            }
+            setWikiLinkState((prev) =>
+              prev.isOpen && prev.query === query
+                ? { ...prev, items: merged.slice(0, 12) }
+                : prev
+            );
+          })
+          .catch(() => undefined);
+        return;
+      }
+
+      closeWikiLinkMenu();
+
+      const slashMatch = textBefore.match(/(?:^|\s)(\/([^\s/]*))$/);
+      if (!slashMatch) {
+        closeSlashMenu();
+        return;
+      }
+      const fullSlash = slashMatch[1];
+      const query = slashMatch[2] ?? "";
+      const range = {
+        from: selection.from - fullSlash.length,
+        to: selection.from,
+      };
+      const position = resolveCaretCoords(activeEditor, selection.from);
+      setSlashState((prev) => ({
+        isOpen: true,
+        query,
+        range,
+        position,
+        selectedIndex: prev.query === query ? prev.selectedIndex : 0,
+      }));
+    },
+    [closeSlashMenu, closeWikiLinkMenu]
+  );
+  const syncCaretTriggersRef = useRef(syncCaretTriggers);
+  syncCaretTriggersRef.current = syncCaretTriggers;
 
   const executeSlashCommand = useCallback(
     (editorInstance: Editor, item: SlashCommandItem) => {
@@ -221,22 +607,89 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
           "aria-label": doc?.title || relPath,
         },
         transformPastedHTML: (html) => sanitizeHtml(html),
-        handleClick: (_view, _pos, event) => {
-          const target = event.target as HTMLElement | null;
-          const anchor = target?.closest("a");
-          if (anchor && (event.ctrlKey || event.metaKey)) {
-            const href = anchor.getAttribute("href") ?? "";
-            if (href) {
+        handleDOMEvents: {
+          click: (_view, event) => {
+            const target = event.target as HTMLElement | null;
+            const wikiEl = target?.closest("[data-wikilink]") as HTMLElement | null;
+            if (wikiEl) {
+              const wikiTarget = wikiEl.getAttribute("data-target") ?? "";
+              if (wikiTarget) {
+                event.preventDefault();
+                void openOrPromptWikilink(wikiTarget);
+                return true;
+              }
+            }
+            const anchor = target?.closest("a");
+            if (anchor && (event.ctrlKey || event.metaKey)) {
+              const href = anchor.getAttribute("href") ?? "";
+              if (href) {
+                event.preventDefault();
+                void openSafeExternalUrl(href);
+                return true;
+              }
+            }
+            return false;
+          },
+        },
+        handleKeyDown: (view, event) => {
+          const currentWiki = wikiLinkStateRef.current;
+          if (currentWiki.isOpen) {
+            const items = wikiLinkDisplayItemsRef.current;
+            if (event.key === "ArrowDown") {
               event.preventDefault();
-              void openSafeExternalUrl(href);
+              setWikiLinkState((prev) => ({
+                ...prev,
+                selectedIndex:
+                  items.length === 0 ? 0 : (prev.selectedIndex + 1) % items.length,
+              }));
               return true;
             }
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              setWikiLinkState((prev) => ({
+                ...prev,
+                selectedIndex:
+                  items.length === 0
+                    ? 0
+                    : (prev.selectedIndex - 1 + items.length) % items.length,
+              }));
+              return true;
+            }
+            if (event.key === "Enter") {
+              const chosen = items[currentWiki.selectedIndex] ?? items[0];
+              if (chosen && editorRef.current) {
+                event.preventDefault();
+                executeWikiLinkSelect(editorRef.current, chosen);
+                return true;
+              }
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeWikiLinkMenu();
+              return true;
+            }
+            return false;
           }
-          return false;
-        },
-        handleKeyDown: (_view, event) => {
+
           const currentSlash = slashStateRef.current;
           if (!currentSlash.isOpen) {
+            if (event.key === "Enter") {
+              const { selection } = view.state;
+              if (
+                "node" in selection &&
+                (selection as { node?: { type?: { name?: string }; attrs?: { target?: unknown } } }).node?.type?.name ===
+                  "nyatatWikiLink"
+              ) {
+                const targetStr = String(
+                  (selection as { node: { attrs?: { target?: unknown } } }).node.attrs?.target ?? ""
+                );
+                if (targetStr) {
+                  event.preventDefault();
+                  void openOrPromptWikilink(targetStr);
+                  return true;
+                }
+              }
+            }
             return false;
           }
           const items = filteredSlashRef.current;
@@ -342,6 +795,7 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
       },
       onCreate: ({ editor: created }) => {
         editorRef.current = created;
+        onEditorReady?.(created);
       },
       onDestroy: () => {
         editorRef.current = null;
@@ -353,44 +807,17 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
         const markdown = serializeEditorMarkdown(activeEditor);
         setRawDraft(markdown);
         setDocSearchRevision((r) => r + 1);
-        scheduleSaveNote(relPath, { bodyMarkdown: markdown });
+        const curSession = useEditorStore.getState().documentsByPath[relPath];
+        if (
+          curSession?.isDirty ||
+          markdown !== (curSession?.document.bodyMarkdown ?? "")
+        ) {
+          scheduleSaveNote(relPath, { bodyMarkdown: markdown });
+        }
+        syncCaretTriggersRef.current(activeEditor);
       },
       onSelectionUpdate: ({ editor: activeEditor }) => {
-        const { selection } = activeEditor.state;
-        if (!selection.empty) {
-          closeSlashMenu();
-          return;
-        }
-        const { $from } = selection;
-        if ($from.parent.type.spec.code) {
-          closeSlashMenu();
-          return;
-        }
-        const textBefore = $from.parent.textBetween(
-          0,
-          $from.parentOffset,
-          "\n",
-          "\uFFFC"
-        );
-        const match = textBefore.match(/(?:^|\s)(\/([^\s/]*))$/);
-        if (!match) {
-          closeSlashMenu();
-          return;
-        }
-        const fullSlash = match[1];
-        const query = match[2] ?? "";
-        const range = {
-          from: selection.from - fullSlash.length,
-          to: selection.from,
-        };
-        const position = resolveCaretCoords(activeEditor, selection.from);
-        setSlashState((prev) => ({
-          isOpen: true,
-          query,
-          range,
-          position,
-          selectedIndex: prev.query === query ? prev.selectedIndex : 0,
-        }));
+        syncCaretTriggersRef.current(activeEditor);
       },
     },
     [relPath]
@@ -408,8 +835,11 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
     setRawDraft(initialBody);
     setBlockMenuOpen(false);
     closeSlashMenu();
+    closeWikiLinkMenu();
+    setUnresolvedWikiLink(null);
+    setIsCursorOnTaskItem(false);
     setAssetError(null);
-  }, [closeSlashMenu, relPath]);
+  }, [closeSlashMenu, closeWikiLinkMenu, relPath]);
 
   // Dismiss block actions menu on outside click or Escape
   useEffect(() => {
@@ -690,6 +1120,26 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
       }`}
     >
       <div className="flex items-center justify-end gap-1.5">
+        {mode === "doc" && isCursorOnTaskItem && (
+          <button
+            type="button"
+            disabled={convertingTask}
+            onClick={() => void handleConvertInlineTask()}
+            className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:opacity-60"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {convertingTask
+                ? copy.editor.convertingToTask
+                : copy.editor.convertToTask}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => {
@@ -785,6 +1235,61 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
         <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>
           {assetError}
         </p>
+      )}
+
+      {unresolvedWikiLink && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="unresolved-wikilink-banner"
+          className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+          style={{
+            borderColor: "var(--border-strong)",
+            backgroundColor: "var(--bg-card)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <span>
+            {copy.editor.wikiLinkUnresolvedPrefix}{" "}
+            <strong className="font-semibold">[[{unresolvedWikiLink}]]</strong>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const cleaned = unresolvedWikiLink.replace(/\.md$/i, "").trim();
+                const lastSlash = cleaned.lastIndexOf("/");
+                const folderRelPath =
+                  lastSlash >= 0 ? cleaned.slice(0, lastSlash) : "";
+                const title =
+                  lastSlash >= 0 ? cleaned.slice(lastSlash + 1) : cleaned;
+                setUnresolvedWikiLink(null);
+                if (title) {
+                  void useWorkspaceStore
+                    .getState()
+                    .createAndOpenNote(folderRelPath, title)
+                    .catch((err) => setAssetError(formatAppError(err)));
+                }
+              }}
+              className="rounded px-2.5 py-1 font-medium"
+              style={{
+                backgroundColor: "var(--accent)",
+                color: "var(--accent-fg)",
+              }}
+            >
+              {copy.editor.wikiLinkCreateNote}
+            </button>
+            <button
+              type="button"
+              onClick={() => setUnresolvedWikiLink(null)}
+              aria-label={copy.status.dismiss}
+              className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       )}
 
       <FindReplaceBar
@@ -946,6 +1451,24 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
                       style={{ borderColor: "var(--border-subtle)" }}
                     />
 
+                    {(isCursorOnTaskItem ||
+                      hoveredBlock.node?.type.name === "taskItem" ||
+                      hoveredBlock.node?.type.name === "taskList") && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={convertingTask}
+                        onClick={() => {
+                          toggleBlockMenu(false);
+                          void handleConvertInlineTask(hoveredBlock.pos);
+                        }}
+                        className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                      >
+                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                        <span>{copy.editor.convertToTask}</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       role="menuitem"
@@ -986,6 +1509,23 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
               onSelect={(item) => executeSlashCommand(editor, item)}
             />
           )}
+
+          {editor && (
+            <WikiLinkAutocomplete
+              isOpen={wikiLinkState.isOpen}
+              query={wikiLinkState.query}
+              items={wikiLinkState.items}
+              selectedIndex={wikiLinkState.selectedIndex}
+              position={wikiLinkState.position}
+              ariaLabel={copy.editor.wikiLinkAutocompleteLabel}
+              emptyLabel={copy.editor.wikiLinkEmpty}
+              createLabel={copy.editor.wikiLinkCreateOption}
+              onHoverIndex={(idx) =>
+                setWikiLinkState((prev) => ({ ...prev, selectedIndex: idx }))
+              }
+              onSelect={(item) => executeWikiLinkSelect(editor, item)}
+            />
+          )}
         </div>
       ) : (
         <textarea
@@ -1023,6 +1563,12 @@ export function TiptapEditor({ relPath, compact = false }: TiptapEditorProps) {
           }}
         />
       )}
+
+      <BacklinksPanel
+        pageId={doc.id}
+        relPath={doc.relPath}
+        refreshToken={doc.contentHash}
+      />
 
       <footer
         className="tabular-nums flex items-center justify-between border-t pt-2 text-[11px]"

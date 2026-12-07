@@ -1,11 +1,16 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { isSafeExternalUrl } from "./sanitize";
 import type {
+  AiConfig,
+  AiProvider,
+  AiStreamEvent,
   AppConfigResponse,
   AppError,
+  BacklinkItem,
+  ConvertToTaskResult,
   FileTreeNode,
   IndexProgressPayload,
   MigrateTasksResult,
@@ -13,11 +18,15 @@ import type {
   RebuildIndexResult,
   ReminderDuePayload,
   RenameResult,
+  ResolvedWikilink,
   SaveAssetResult,
   SaveNoteResult,
   SearchHit,
   SmartCaptureResult,
   SmartInputPreview,
+  SnapshotDiff,
+  SnapshotEntry,
+  SnapshotReason,
   TaskItem,
   TemplateInfo,
   ToggleTaskResult,
@@ -99,6 +108,7 @@ export interface SaveNoteOptions {
   bodyMarkdown?: string;
   rawContent?: string;
   properties?: Record<string, unknown>;
+  snapshotReason?: SnapshotReason | null;
 }
 
 export async function saveNote(
@@ -112,6 +122,7 @@ export async function saveNote(
     bodyMarkdown: options.bodyMarkdown ?? null,
     rawContent: options.rawContent ?? null,
     properties: options.properties ?? null,
+    snapshotReason: options.snapshotReason ?? null,
   });
 }
 
@@ -217,6 +228,121 @@ export async function searchNotes(
     status: status ?? null,
     limit: limit ?? null,
   });
+}
+
+export async function getBacklinks(pageId: string): Promise<BacklinkItem[]> {
+  return invoke<BacklinkItem[]>("get_backlinks", { pageId });
+}
+
+export async function resolveWikilink(
+  targetRaw: string
+): Promise<ResolvedWikilink | null> {
+  return invoke<ResolvedWikilink | null>("resolve_wikilink", { targetRaw });
+}
+
+export async function convertToTask(
+  sourceRelPath: string,
+  lineIndex: number,
+  expectedHash: string
+): Promise<ConvertToTaskResult> {
+  return invoke<ConvertToTaskResult>("convert_to_task", {
+    sourceRelPath,
+    lineIndex,
+    expectedHash,
+  });
+}
+
+export async function listSnapshots(relPath: string): Promise<SnapshotEntry[]> {
+  return invoke<SnapshotEntry[]>("list_snapshots", { relPath });
+}
+
+export async function diffSnapshot(
+  relPath: string,
+  snapshotId: string
+): Promise<SnapshotDiff> {
+  return invoke<SnapshotDiff>("diff_snapshot", { relPath, snapshotId });
+}
+
+export async function restoreSnapshot(
+  relPath: string,
+  snapshotId: string,
+  expectedHash: string
+): Promise<NoteDocument> {
+  return invoke<NoteDocument>("restore_snapshot", {
+    relPath,
+    snapshotId,
+    expectedHash,
+  });
+}
+
+export async function aiGetConfig(): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_get_config");
+}
+
+export interface AiSaveConfigParams {
+  provider: AiProvider;
+  endpointUrl: string;
+  model: string;
+  localOnlyLock: boolean;
+  apiKey?: string | null;
+}
+
+export async function aiSaveConfig(
+  params: AiSaveConfigParams
+): Promise<AiConfig> {
+  return invoke<AiConfig>("ai_save_config", {
+    provider: params.provider,
+    endpointUrl: params.endpointUrl,
+    model: params.model,
+    localOnlyLock: params.localOnlyLock,
+    apiKey: params.apiKey ?? null,
+  });
+}
+
+export interface AiStreamInlineParams {
+  prompt: string;
+  selection: string;
+  noteRelPath?: string | null;
+  onEvent: (event: AiStreamEvent) => void;
+}
+
+export async function aiStreamInline(
+  params: AiStreamInlineParams
+): Promise<void> {
+  const channel = new Channel<AiStreamEvent>();
+  channel.onmessage = params.onEvent;
+  return invoke<void>("ai_stream_inline", {
+    prompt: params.prompt,
+    selection: params.selection,
+    noteRelPath: params.noteRelPath ?? null,
+    channel,
+  });
+}
+
+export interface AiAskWorkspaceParams {
+  query: string;
+  contextRelPaths: string[];
+  useWorkspaceRag: boolean;
+  onEvent: (event: AiStreamEvent) => void;
+}
+
+export async function aiAskWorkspace(
+  params: AiAskWorkspaceParams
+): Promise<void> {
+  const channel = new Channel<AiStreamEvent>();
+  channel.onmessage = params.onEvent;
+  return invoke<void>("ai_ask_workspace", {
+    query: params.query,
+    contextRelPaths: params.contextRelPaths,
+    useWorkspaceRag: params.useWorkspaceRag,
+    channel,
+  });
+}
+
+export async function aiParseSmartInput(
+  text: string
+): Promise<SmartInputPreview[]> {
+  return invoke<SmartInputPreview[]>("ai_parse_smart_input", { text });
 }
 
 export async function pickWorkspaceDirectory(): Promise<string | null> {

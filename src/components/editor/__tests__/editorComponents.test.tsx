@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Editor } from "@tiptap/react";
 import * as tauri from "../../../lib/tauri";
 import { fromLocalDatetimeInputValue, toLocalDatetimeInputValue } from "../../../lib/dateUtils";
 import { useEditorStore } from "../../../stores/editorStore";
@@ -9,6 +10,9 @@ import { PageHeader } from "../PageHeader";
 import { PropertiesPanel } from "../PropertiesPanel";
 import { SlashMenu, buildSlashCommands, filterSlashCommands } from "../SlashMenu";
 import { TiptapEditor } from "../TiptapEditor";
+import { BacklinksPanel } from "../BacklinksPanel";
+import { WikiLinkAutocomplete } from "../WikiLinkAutocomplete";
+import { useTaskStore } from "../../../stores/taskStore";
 import { en } from "../../../i18n/en";
 
 vi.mock("../../../lib/tauri", async () => {
@@ -22,7 +26,12 @@ vi.mock("../../../lib/tauri", async () => {
     updateNoteProperties: vi.fn(),
     saveAsset: vi.fn(),
     readNote: vi.fn(),
+    createNote: vi.fn(),
     getWorkspaceTree: vi.fn().mockResolvedValue([]),
+    getBacklinks: vi.fn().mockResolvedValue([]),
+    resolveWikilink: vi.fn().mockResolvedValue(null),
+    searchNotes: vi.fn().mockResolvedValue([]),
+    convertToTask: vi.fn(),
   };
 });
 
@@ -50,6 +59,7 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
   beforeEach(() => {
     vi.clearAllMocks();
     useEditorStore.getState().reset();
+    useTaskStore.getState().reset();
     useWorkspaceStore.getState().reset();
     useWorkspaceStore.setState({ language: "en" });
   });
@@ -421,6 +431,292 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
       const proseMirror = container.querySelector(".ProseMirror");
       expect(proseMirror?.textContent).toContain("Hello <b>literal</b> world");
       expect(container.querySelector(".ProseMirror b")).toBeNull();
+    });
+  });
+
+  it("test_backlinks_panel_renders_and_opens_source_note", async () => {
+    vi.mocked(tauri.getBacklinks).mockResolvedValueOnce([
+      {
+        sourcePageId: "page-daily",
+        sourceRelPath: "Daily/2026-12-07.md",
+        sourceTitle: "2026-12-07",
+        contextLine: "Discussed [[Projects/Alpha#Scope|Alpha Spec]] with team.",
+      },
+      {
+        sourcePageId: "page-notes",
+        sourceRelPath: "Notes/Roadmap.md",
+        sourceTitle: "Roadmap",
+        contextLine: "Depends on [[Alpha]] <script>alert(1)</script>",
+      },
+    ]);
+
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeDoc({
+        id: "page-daily",
+        relPath: "Daily/2026-12-07.md",
+        title: "2026-12-07",
+      })
+    );
+
+    render(<BacklinksPanel pageId="note-1" relPath="Projects/Alpha.md" />);
+
+    await waitFor(() => {
+      expect(tauri.getBacklinks).toHaveBeenCalledWith("note-1");
+      expect(screen.getByText("2026-12-07")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Discussed [[Projects/Alpha#Scope|Alpha Spec]] with team."
+        )
+      ).toBeInTheDocument();
+      expect(screen.getByText("Roadmap")).toBeInTheDocument();
+      // Script tag is rendered literally as text, never executed or injected
+      expect(
+        screen.getByText("Depends on [[Alpha]] <script>alert(1)</script>")
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /2026-12-07/i }));
+
+    await waitFor(() => {
+      expect(tauri.readNote).toHaveBeenCalledWith("Daily/2026-12-07.md");
+      expect(useWorkspaceStore.getState().activeTabId).toBe(
+        "note:Daily/2026-12-07.md"
+      );
+    });
+  });
+
+  it("TiptapEditor clicks resolved WikiLink to open tab and offers creating unresolved links", async () => {
+    const doc = makeDoc({
+      bodyMarkdown: "Link to [[TargetNote#Intro|Target Alias]] and [[Missing Note]].",
+    });
+    useEditorStore.getState().setActiveDocument(doc);
+
+    vi.mocked(tauri.resolveWikilink)
+      .mockResolvedValueOnce({ relPath: "Notes/TargetNote.md" })
+      .mockResolvedValueOnce(null);
+
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeDoc({
+        id: "target-1",
+        relPath: "Notes/TargetNote.md",
+        title: "TargetNote",
+        bodyMarkdown: "# Target",
+      })
+    );
+    vi.mocked(tauri.createNote).mockResolvedValueOnce(
+      makeDoc({
+        id: "created-1",
+        relPath: "Missing Note.md",
+        title: "Missing Note",
+        bodyMarkdown: "",
+      })
+    );
+
+    const { container } = render(<TiptapEditor relPath={doc.relPath} />);
+    const wikiLinks = container.querySelectorAll("[data-wikilink='true']");
+    expect(wikiLinks).toHaveLength(2);
+    expect(wikiLinks[0].textContent).toBe("Target Alias");
+
+    fireEvent.click(wikiLinks[0]);
+    await waitFor(() => {
+      expect(tauri.resolveWikilink).toHaveBeenCalledWith("TargetNote");
+      expect(tauri.readNote).toHaveBeenCalledWith("Notes/TargetNote.md");
+      expect(useWorkspaceStore.getState().activeTabId).toBe(
+        "note:Notes/TargetNote.md"
+      );
+    });
+
+    fireEvent.click(wikiLinks[1]);
+    await waitFor(() => {
+      expect(tauri.resolveWikilink).toHaveBeenCalledWith("Missing Note");
+      expect(screen.getByTestId("unresolved-wikilink-banner")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /create note/i }));
+    await waitFor(() => {
+      expect(tauri.createNote).toHaveBeenCalledWith("", "Missing Note", undefined);
+      expect(useWorkspaceStore.getState().activeTabId).toBe(
+        "note:Missing Note.md"
+      );
+    });
+  });
+
+  it("WikiLinkAutocomplete renders candidates and TiptapEditor Convert to Task converts cursor taskItem", async () => {
+    const onSelect = vi.fn();
+    render(
+      <WikiLinkAutocomplete
+        isOpen
+        query="Alp"
+        items={[
+          {
+            id: "p-alp",
+            target: "Projects/Alpha",
+            title: "Alpha",
+            relPath: "Projects/Alpha.md",
+          },
+        ]}
+        selectedIndex={0}
+        position={{ top: 100, left: 40 }}
+        ariaLabel={en.editor.wikiLinkAutocompleteLabel}
+        emptyLabel={en.editor.wikiLinkEmpty}
+        createLabel={en.editor.wikiLinkCreateOption}
+        onHoverIndex={vi.fn()}
+        onSelect={onSelect}
+      />
+    );
+
+    fireEvent.mouseDown(screen.getByRole("option", { name: /alpha/i }));
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ target: "Projects/Alpha" })
+    );
+
+    // Verify Convert to Task button inside TiptapEditor computes full raw line index (with frontmatter)
+    const noteBody = "# Today\n\n- [ ] Beli domain !high @due(2026-12-10)";
+    const rawWithFm = `---\ntitle: Today\n---\n${noteBody}`;
+    const dailyDoc = makeDoc({
+      id: "daily-1",
+      relPath: "Daily/2026-12-07.md",
+      title: "2026-12-07",
+      hasFrontmatter: true,
+      frontmatter: { title: "Today" },
+      bodyMarkdown: noteBody,
+      rawContent: rawWithFm,
+      contentHash: "DH1",
+    });
+    useEditorStore.getState().setActiveDocument(dailyDoc);
+
+    const convertedTaskDoc = makeDoc({
+      id: "task-beli",
+      relPath: "Tasks/Beli domain.md",
+      title: "Beli domain",
+      frontmatter: { status: "To Do", priority: "high", due_date: "2026-12-10" },
+      bodyMarkdown: "",
+      rawContent: "---\nstatus: To Do\n---\n",
+      contentHash: "TH1",
+    });
+
+    vi.mocked(tauri.readNote)
+      .mockResolvedValueOnce(dailyDoc)
+      .mockResolvedValueOnce({
+        ...dailyDoc,
+        bodyMarkdown: "# Today\n\n- [ ] [[Beli domain]]",
+        rawContent: "---\ntitle: Today\n---\n# Today\n\n- [ ] [[Beli domain]]",
+        contentHash: "DH2",
+      });
+    vi.mocked(tauri.convertToTask).mockResolvedValueOnce({
+      taskNote: convertedTaskDoc,
+      updatedSourceHash: "DH2",
+    });
+
+    let capturedEditor: Editor | null = null;
+    const { container } = render(
+      <TiptapEditor
+        relPath={dailyDoc.relPath}
+        onEditorReady={(ed) => {
+          capturedEditor = ed;
+        }}
+      />
+    );
+
+    await waitFor(() => expect(capturedEditor).not.toBeNull());
+    const taskParagraph = container.querySelector(
+      "ul[data-type='taskList'] li p"
+    ) as HTMLElement;
+    expect(taskParagraph).not.toBeNull();
+
+    // Move ProseMirror selection inside the taskItem
+    let taskTextPos = -1;
+    capturedEditor!.state.doc.descendants((node, pos) => {
+      if (taskTextPos === -1 && node.type.name === "taskItem") {
+        taskTextPos = pos + 2;
+        return false;
+      }
+      return true;
+    });
+    expect(taskTextPos).toBeGreaterThan(0);
+    act(() => {
+      capturedEditor!.commands.setTextSelection(taskTextPos);
+    });
+
+    const convertBtn = await screen.findByRole("button", {
+      name: /convert to task/i,
+    });
+    fireEvent.click(convertBtn);
+
+    await waitFor(() => {
+      // Line 0: ---, 1: title: Today, 2: ---, 3: # Today, 4: "", 5: - [ ] Beli domain ...
+      expect(tauri.convertToTask).toHaveBeenCalledWith(
+        "Daily/2026-12-07.md",
+        5,
+        "DH1"
+      );
+      expect(
+        useEditorStore.getState().documentsByPath[dailyDoc.relPath]?.baseHash
+      ).toBe("DH2");
+      expect(container.querySelector("[data-wikilink='true']")?.textContent).toBe(
+        "Beli domain"
+      );
+    });
+  });
+
+  it("TiptapEditor opens WikiLinkAutocomplete when typing [[ and inserts node on Enter", async () => {
+    const doc = makeDoc({ bodyMarkdown: "" });
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.searchNotes).mockResolvedValue([
+      {
+        pageId: "p-1",
+        relPath: "Notes/AlphaPlan.md",
+        title: "Alpha Plan",
+        snippetTokens: [],
+        score: 10,
+      },
+      {
+        pageId: "p-2",
+        relPath: "Projects/BetaPlan.md",
+        title: "Beta Plan",
+        snippetTokens: [],
+        score: 8,
+      },
+    ]);
+
+    let capturedEditor: Editor | null = null;
+    const { container } = render(
+      <TiptapEditor
+        relPath={doc.relPath}
+        onEditorReady={(ed) => {
+          capturedEditor = ed;
+        }}
+      />
+    );
+    await waitFor(() => expect(capturedEditor).not.toBeNull());
+    const proseMirror = container.querySelector(".ProseMirror") as HTMLElement;
+    expect(proseMirror).not.toBeNull();
+
+    act(() => {
+      capturedEditor!.commands.insertContent("[[Plan");
+    });
+
+    await waitFor(() => {
+      expect(tauri.searchNotes).toHaveBeenCalledWith("Plan", null, null, 12);
+      expect(screen.getByTestId("wikilink-autocomplete")).toBeInTheDocument();
+      expect(screen.getByText("Alpha Plan")).toBeInTheDocument();
+      expect(screen.getByText("Beta Plan")).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(proseMirror, { key: "ArrowDown" });
+    fireEvent.keyDown(proseMirror, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("wikilink-autocomplete")
+      ).not.toBeInTheDocument();
+      const wikiEl = container.querySelector("[data-wikilink='true']");
+      expect(wikiEl).not.toBeNull();
+      expect(wikiEl?.getAttribute("data-target")).toBe("Projects/BetaPlan");
+      const pending =
+        useEditorStore.getState().documentsByPath[doc.relPath]
+          ?.pendingBodyMarkdown ?? "";
+      expect(pending).toContain("[[Projects/BetaPlan]]");
     });
   });
 });

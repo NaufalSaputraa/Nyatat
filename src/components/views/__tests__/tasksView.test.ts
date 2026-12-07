@@ -28,6 +28,8 @@ vi.mock("../../../lib/tauri", async () => {
     migrateIncompleteTasks: vi.fn(),
     listTemplates: vi.fn(),
     createNote: vi.fn(),
+    convertToTask: vi.fn(),
+    readNote: vi.fn(),
     getWorkspaceTree: vi.fn().mockResolvedValue([]),
   };
 });
@@ -726,5 +728,102 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
       .getState()
       .tasks.find((t) => t.relPath === "Tasks/Todo.md");
     expect(updatedTodo?.isDone).toBe(true);
+  });
+
+  it("VirtualAllTasksView exposes Convert to Task on inline tasks and syncs stores", async () => {
+    const inlineTask = makeTask({
+      kind: "inline",
+      pageId: "daily-1",
+      relPath: "Daily/2026-12-07.md",
+      pageTitle: "2026-12-07",
+      lineIndex: 4,
+      title: "Pay domain",
+      status: "To Do",
+      isDone: false,
+      priority: "high",
+      dueDate: "2026-12-10",
+      contentHash: "DH1",
+    });
+    const pageTask = makeTask({
+      kind: "page",
+      pageId: "page-2",
+      relPath: "Tasks/Existing.md",
+      pageTitle: "Existing",
+      title: "Existing Page Task",
+      status: "To Do",
+      isDone: false,
+      contentHash: "PH1",
+    });
+
+    useEditorStore.getState().setActiveDocument(
+      makeDailyDoc("2026-12-07")
+    );
+    useTaskStore.setState({ tasks: [inlineTask, pageTask] });
+
+    const createdTaskNote: NoteDocument = {
+      id: "task-pay",
+      relPath: "Tasks/Pay domain.md",
+      title: "Pay domain",
+      icon: null,
+      hasFrontmatter: true,
+      frontmatter: {
+        status: "To Do",
+        priority: "high",
+        due_date: "2026-12-10",
+      },
+      bodyMarkdown: "",
+      rawContent: "---\nstatus: To Do\n---\n",
+      contentHash: "TH1",
+      updatedAt: "2026-12-07T09:00:00Z",
+    };
+
+    vi.mocked(tauri.convertToTask).mockResolvedValueOnce({
+      taskNote: createdTaskNote,
+      updatedSourceHash: "DH2",
+    });
+    vi.mocked(tauri.readNote).mockResolvedValueOnce({
+      ...makeDailyDoc("2026-12-07"),
+      bodyMarkdown: "- [ ] [[Pay domain]]",
+      contentHash: "DH2",
+    });
+    vi.mocked(tauri.getWorkspaceTree).mockResolvedValueOnce([
+      {
+        name: "Tasks",
+        relPath: "Tasks",
+        isDir: true,
+        children: [
+          { name: "Pay domain.md", relPath: "Tasks/Pay domain.md", isDir: false },
+        ],
+      },
+    ]);
+
+    render(React.createElement(VirtualAllTasksView));
+
+    const convertButtons = screen.getAllByRole("button", {
+      name: /convert to task/i,
+    });
+    // Only the inline task row should render a Convert to Task button
+    expect(convertButtons).toHaveLength(1);
+    fireEvent.click(convertButtons[0]);
+
+    await waitFor(() => {
+      expect(tauri.convertToTask).toHaveBeenCalledWith(
+        "Daily/2026-12-07.md",
+        4,
+        "DH1"
+      );
+      expect(tauri.getWorkspaceTree).toHaveBeenCalled();
+      expect(
+        useEditorStore.getState().documentsByPath["Daily/2026-12-07.md"]
+          ?.baseHash
+      ).toBe("DH2");
+      const tasks = useTaskStore.getState().tasks;
+      expect(tasks.some((t) => t.kind === "inline")).toBe(false);
+      expect(
+        tasks.some(
+          (t) => t.kind === "page" && t.relPath === "Tasks/Pay domain.md"
+        )
+      ).toBe(true);
+    });
   });
 });

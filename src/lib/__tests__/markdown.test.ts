@@ -3,7 +3,10 @@ import { Editor } from "@tiptap/react";
 import {
   applyUrlSmartPaste,
   createNyatatExtensions,
+  findInlineTaskLineIndexInNote,
+  formatWikilinkMarkdown,
   parseMarkdownToDoc,
+  parseWikilinkInner,
   resolveNyatatImageSrc,
   sanitizeHtml,
   serializeDocToMarkdown,
@@ -211,5 +214,110 @@ describe("markdown round-trip, NyatatImage, smart paste, and HTML sanitization",
     } finally {
       editor.destroy();
     }
+  });
+
+  it("test_wikilink_heading_alias_roundtrip_idempotency", () => {
+    const inputMarkdown = [
+      "See [[Proyek/Plan#Target|Rencana Q4]] and `[[NotALink]]`",
+      "",
+      "Also check [[Simple]], [[Guide#Section]], and [[AliasOnly|My Alias]].",
+      "",
+      "```markdown",
+      "[[FencedCodeNotALink#Sec|Alias]]",
+      "```",
+    ].join("\n");
+
+    const parsedFirst = parseMarkdownToDoc(inputMarkdown);
+    const serializedFirst = serializeDocToMarkdown(parsedFirst);
+
+    const parsedSecond = parseMarkdownToDoc(serializedFirst);
+    const serializedSecond = serializeDocToMarkdown(parsedSecond);
+
+    expect(serializedSecond).toBe(serializedFirst);
+    expect(serializedFirst).toContain(
+      "See [[Proyek/Plan#Target|Rencana Q4]] and `[[NotALink]]`"
+    );
+    expect(serializedFirst).toContain(
+      "Also check [[Simple]], [[Guide#Section]], and [[AliasOnly|My Alias]]."
+    );
+    expect(serializedFirst).toContain("[[FencedCodeNotALink#Sec|Alias]]");
+
+    // Verify inline code stays a text node with code mark, not a wikilink node
+    const firstPara = parsedFirst.content?.[0];
+    expect(firstPara?.type).toBe("paragraph");
+    const wikiNodes = (firstPara?.content ?? []).filter(
+      (n) => n.type === "nyatatWikiLink"
+    );
+    expect(wikiNodes).toHaveLength(1);
+    expect(wikiNodes[0].attrs).toEqual({
+      target: "Proyek/Plan",
+      heading: "Target",
+      alias: "Rencana Q4",
+    });
+
+    // Verify full Editor 2x round-trip idempotency
+    const ed1 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: inputMarkdown,
+      contentType: "markdown",
+    });
+    const ed1Out = ed1.getMarkdown();
+    const domText = ed1.view.dom.textContent ?? "";
+    expect(domText).toContain("Rencana Q4");
+    expect(domText).toContain("[[NotALink]]");
+    ed1.destroy();
+
+    const ed2 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: ed1Out,
+      contentType: "markdown",
+    });
+    const ed2Out = ed2.getMarkdown();
+    ed2.destroy();
+
+    expect(ed2Out).toBe(ed1Out);
+    expect(ed2Out).toContain("[[Proyek/Plan#Target|Rencana Q4]]");
+    expect(ed2Out).toContain("`[[NotALink]]`");
+  });
+
+  it("parses wikilink variants, rejects malformed links, and indexes inline tasks accurately", () => {
+    expect(parseWikilinkInner("Alpha#Intro|Read Intro")).toEqual({
+      target: "Alpha",
+      heading: "Intro",
+      alias: "Read Intro",
+    });
+    expect(parseWikilinkInner("Alpha|Alias#Sec")).toEqual({
+      target: "Alpha",
+      heading: "Sec",
+      alias: "Alias",
+    });
+    expect(parseWikilinkInner("")).toBeNull();
+    expect(parseWikilinkInner("#OnlyHeading")).toBeNull();
+    expect(parseWikilinkInner("Nested [[Link")).toBeNull();
+    expect(parseWikilinkInner("Line\nBreak")).toBeNull();
+
+    expect(
+      formatWikilinkMarkdown({
+        target: "Tasks/Ship",
+        heading: "Checklist",
+        alias: "Ship It",
+      })
+    ).toBe("[[Tasks/Ship#Checklist|Ship It]]");
+
+    const noteWithFmAndFences = [
+      "---",
+      "title: Daily",
+      "---",
+      "# Daily",
+      "```markdown",
+      "- [ ] Fake task in fence",
+      "```",
+      "- [ ] First real task",
+      "  - [x] Nested child task",
+    ].join("\n");
+
+    expect(findInlineTaskLineIndexInNote(noteWithFmAndFences, 0)).toBe(7);
+    expect(findInlineTaskLineIndexInNote(noteWithFmAndFences, 1)).toBe(8);
+    expect(findInlineTaskLineIndexInNote(noteWithFmAndFences, 2)).toBeNull();
   });
 });

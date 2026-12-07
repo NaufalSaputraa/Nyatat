@@ -13,6 +13,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import {
   Extension,
+  InputRule,
+  Node,
   mergeAttributes,
   nodeInputRule,
   type AnyExtension,
@@ -590,6 +592,301 @@ const NyatatLink = Link.extend({
   },
 });
 
+export interface ParsedWikilinkAttrs {
+  target: string;
+  heading: string | null;
+  alias: string | null;
+}
+
+/**
+ * Parses the inner body of a `[[Wiki-link]]` matching `crates/nyatat-core/src/parser.rs`:
+ * supports `[[target]]`, `[[target#heading]]`, `[[target|alias]]`, `[[target#heading|alias]]`,
+ * and `[[target|alias#heading]]`.
+ */
+export function parseWikilinkInner(inner: string): ParsedWikilinkAttrs | null {
+  const trimmed = inner.trim();
+  if (!trimmed || trimmed.includes("[[") || /[\r\n]/.test(trimmed)) {
+    return null;
+  }
+
+  const pipeIdx = trimmed.indexOf("|");
+  if (pipeIdx !== -1) {
+    const beforePipe = trimmed.slice(0, pipeIdx);
+    const afterPipe = trimmed.slice(pipeIdx + 1);
+    const hashInBefore = beforePipe.indexOf("#");
+    if (hashInBefore !== -1) {
+      const target = beforePipe.slice(0, hashInBefore).trim();
+      if (!target) {
+        return null;
+      }
+      const heading = beforePipe.slice(hashInBefore + 1).trim() || null;
+      const alias = afterPipe.trim() || null;
+      return { target, heading, alias };
+    }
+
+    const target = beforePipe.trim();
+    if (!target) {
+      return null;
+    }
+    const hashInAfter = afterPipe.indexOf("#");
+    if (hashInAfter !== -1) {
+      const alias = afterPipe.slice(0, hashInAfter).trim() || null;
+      const heading = afterPipe.slice(hashInAfter + 1).trim() || null;
+      return { target, heading, alias };
+    }
+
+    const alias = afterPipe.trim() || null;
+    return { target, heading: null, alias };
+  }
+
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx !== -1) {
+    const target = trimmed.slice(0, hashIdx).trim();
+    if (!target) {
+      return null;
+    }
+    const heading = trimmed.slice(hashIdx + 1).trim() || null;
+    return { target, heading, alias: null };
+  }
+
+  return { target: trimmed, heading: null, alias: null };
+}
+
+export function formatWikilinkMarkdown(attrs: {
+  target?: unknown;
+  heading?: unknown;
+  alias?: unknown;
+}): string {
+  const target = typeof attrs.target === "string" ? attrs.target.trim() : "";
+  if (!target) {
+    return "";
+  }
+  const heading = typeof attrs.heading === "string" ? attrs.heading.trim() : "";
+  const alias = typeof attrs.alias === "string" ? attrs.alias.trim() : "";
+  let inner = target;
+  if (heading) {
+    inner += `#${heading}`;
+  }
+  if (alias) {
+    inner += `|${alias}`;
+  }
+  return `[[${inner}]]`;
+}
+
+/**
+ * Counts the number of frontmatter lines (including `---` delimiters) in an LF-normalized note,
+ * matching `split_frontmatter` in `crates/nyatat-core/src/parser.rs`.
+ */
+export function countFrontmatterLines(rawContent: string): number {
+  const normalized = rawContent.replace(/\r\n/g, "\n");
+  if (!normalized.startsWith("---\n")) {
+    return 0;
+  }
+  const lines = normalized.split("\n");
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i] === "---") {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Finds the 0-based line index (including frontmatter lines) of the `taskOrdinal`-th
+ * inline task (`- [ ] ...` or `- [x] ...`) outside frontmatter and fenced code blocks.
+ */
+export function findInlineTaskLineIndexInNote(
+  rawContent: string,
+  taskOrdinal: number
+): number | null {
+  if (taskOrdinal < 0) {
+    return null;
+  }
+  const normalized = rawContent.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  const bodyStart = countFrontmatterLines(normalized);
+
+  let activeFence: { char: string; len: number } | null = null;
+  let seen = 0;
+
+  for (let idx = bodyStart; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    const trimmedStart = line.trimStart();
+
+    if (activeFence) {
+      let run = 0;
+      while (run < trimmedStart.length && trimmedStart[run] === activeFence.char) {
+        run += 1;
+      }
+      if (run >= activeFence.len && trimmedStart.slice(run).trim() === "") {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    const first = trimmedStart[0];
+    if (first === "`" || first === "~") {
+      let run = 0;
+      while (run < trimmedStart.length && trimmedStart[run] === first) {
+        run += 1;
+      }
+      if (run >= 3) {
+        const info = trimmedStart.slice(run);
+        if (!(first === "`" && info.includes("`"))) {
+          activeFence = { char: first, len: run };
+          continue;
+        }
+      }
+    }
+
+    if (/^- \[[ xX]\] /.test(trimmedStart)) {
+      if (seen === taskOrdinal) {
+        return idx;
+      }
+      seen += 1;
+    }
+  }
+
+  return null;
+}
+
+export const NyatatWikiLink = Node.create({
+  name: "nyatatWikiLink",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      target: {
+        default: "",
+        parseHTML: (element: HTMLElement) =>
+          element.getAttribute("data-target") ?? "",
+        renderHTML: (attributes: Record<string, unknown>) =>
+          typeof attributes.target === "string" && attributes.target
+            ? { "data-target": attributes.target }
+            : {},
+      },
+      heading: {
+        default: null,
+        parseHTML: (element: HTMLElement) =>
+          element.getAttribute("data-heading") || null,
+        renderHTML: (attributes: Record<string, unknown>) =>
+          typeof attributes.heading === "string" && attributes.heading
+            ? { "data-heading": attributes.heading }
+            : {},
+      },
+      alias: {
+        default: null,
+        parseHTML: (element: HTMLElement) =>
+          element.getAttribute("data-alias") || null,
+        renderHTML: (attributes: Record<string, unknown>) =>
+          typeof attributes.alias === "string" && attributes.alias
+            ? { "data-alias": attributes.alias }
+            : {},
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: "span[data-wikilink]" }, { tag: "a[data-wikilink]" }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    const target = typeof node.attrs.target === "string" ? node.attrs.target : "";
+    const heading =
+      typeof node.attrs.heading === "string" ? node.attrs.heading : "";
+    const alias = typeof node.attrs.alias === "string" ? node.attrs.alias : "";
+    const display = alias || (heading ? `${target}#${heading}` : target);
+    return [
+      "span",
+      mergeAttributes(HTMLAttributes, {
+        "data-wikilink": "true",
+        role: "link",
+        tabindex: "0",
+        class: "nyatat-wikilink",
+      }),
+      display,
+    ];
+  },
+
+  markdownTokenizer: {
+    name: "nyatatWikiLink",
+    level: "inline",
+    start(src: string) {
+      return src.indexOf("[[");
+    },
+    tokenize(src: string) {
+      if (!src.startsWith("[[")) {
+        return undefined;
+      }
+      const closeIdx = src.indexOf("]]", 2);
+      if (closeIdx === -1) {
+        return undefined;
+      }
+      const inner = src.slice(2, closeIdx);
+      const parsed = parseWikilinkInner(inner);
+      if (!parsed) {
+        return undefined;
+      }
+      return {
+        type: "nyatatWikiLink",
+        raw: src.slice(0, closeIdx + 2),
+        target: parsed.target,
+        heading: parsed.heading,
+        alias: parsed.alias,
+      } as unknown as MarkdownToken;
+    },
+  },
+
+  parseMarkdown: (token, helpers) => {
+    const wikiToken = token as MarkdownToken & {
+      target?: string;
+      heading?: string | null;
+      alias?: string | null;
+    };
+    const target = typeof wikiToken.target === "string" ? wikiToken.target : "";
+    if (!target) {
+      return [];
+    }
+    return helpers.createNode("nyatatWikiLink", {
+      target,
+      heading: wikiToken.heading ?? null,
+      alias: wikiToken.alias ?? null,
+    });
+  },
+
+  renderMarkdown: (node) => formatWikilinkMarkdown(node.attrs ?? {}),
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /\[\[([^[\]\n]+)\]\]$/,
+        handler: ({ state, range, match }) => {
+          const { $from } = state.selection;
+          if (
+            $from.parent.type.spec.code ||
+            $from.marks().some((m) => m.type.spec.code)
+          ) {
+            return null;
+          }
+          const parsed = parseWikilinkInner(match[1] ?? "");
+          if (!parsed) {
+            return null;
+          }
+          const node = this.type.create({
+            target: parsed.target,
+            heading: parsed.heading,
+            alias: parsed.alias,
+          });
+          state.tr.replaceWith(range.from, range.to, node);
+        },
+      }),
+    ];
+  },
+});
+
 export interface SearchMatchRange {
   from: number;
   to: number;
@@ -825,6 +1122,7 @@ export function createNyatatExtensions(
     TableHeader,
     TableCell,
     NyatatImage,
+    NyatatWikiLink,
     NyatatFindReplaceExtension,
   ];
 

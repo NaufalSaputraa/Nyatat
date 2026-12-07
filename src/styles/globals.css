@@ -147,6 +147,25 @@ body,
   cursor: pointer;
 }
 
+.nyatat-editor-prose .nyatat-wikilink {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 5px;
+  padding: 0.05em 0.38em;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.nyatat-editor-prose .nyatat-wikilink:hover {
+  background-color: var(--bg-active);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .nyatat-editor-prose ul {
   list-style-type: disc;
   padding-left: 1.4rem;

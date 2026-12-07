@@ -91,6 +91,55 @@ export interface BacklinkItem {
   contextLine: string;
 }
 
+export interface ResolvedWikilink {
+  relPath: string;
+}
+
+export interface ConvertToTaskResult {
+  taskNote: NoteDocument;
+  updatedSourceHash: string;
+}
+
+export type SnapshotReason =
+  | "periodic"
+  | "pre_conflict"
+  | "pre_ai"
+  | "pre_delete";
+
+export interface SnapshotEntry {
+  snapshotId: string;
+  createdAt: string;
+  reason: SnapshotReason;
+  sizeBytes: number;
+}
+
+export type DiffLineKind = "equal" | "insert" | "delete";
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  text: string;
+}
+
+export interface SnapshotDiff {
+  snapshotId: string;
+  lines: DiffLine[];
+}
+
+export type AiProvider = "gemini" | "openai" | "ollama";
+
+export interface AiConfig {
+  provider: AiProvider;
+  endpointUrl: string;
+  model: string;
+  localOnlyLock: boolean;
+  hasApiKey: boolean;
+}
+
+export type AiStreamEvent =
+  | { event: "delta"; data: { text: string } }
+  | { event: "done"; data: { fullText: string } }
+  | { event: "error"; data: { error: AppError } };
+
 export interface HealthDiagnostics {
   totalPages: number;
   totalTasks: number;

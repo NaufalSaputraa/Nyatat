@@ -1,4 +1,5 @@
 import {
+  ArrowUpRight,
   CheckSquare,
   ChevronRightSquare,
   Code2,
@@ -120,6 +121,22 @@ export function buildSlashCommands(copy: Translations): SlashCommandItem[] {
       run: (editor, range) => clearRange(editor, range).setHorizontalRule().run(),
     },
   ];
+}
+
+export function buildConvertToTaskSlashCommand(
+  copy: Translations,
+  onConvert: () => void
+): SlashCommandItem {
+  return {
+    id: "convertToTask",
+    label: copy.editor.convertToTask,
+    keywords: ["convert", "task", "page", "ubah", "tugas"],
+    icon: <ArrowUpRight className="h-4 w-4" aria-hidden="true" />,
+    run: (editor, range) => {
+      editor.chain().focus().deleteRange(range).run();
+      onConvert();
+    },
+  };
 }
 
 export function filterSlashCommands(

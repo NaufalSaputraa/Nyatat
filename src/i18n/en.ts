@@ -147,6 +147,17 @@ export const en = {
     reloadFromDisk: "Reload from disk",
     findButton: "Find (Ctrl+F)",
     rawTextareaLabel: "Raw Markdown editor",
+    wikiLinkEmpty: "No matching notes",
+    wikiLinkCreateOption: "Create link",
+    wikiLinkAutocompleteLabel: "Link to note",
+    wikiLinkUnresolvedPrefix: "Note does not exist:",
+    wikiLinkCreateNote: "Create note",
+    backlinksTitle: "Backlinks",
+    backlinksEmpty: "No other notes link to this page yet.",
+    expandBacklinks: "Expand backlinks",
+    collapseBacklinks: "Collapse backlinks",
+    convertToTask: "Convert to Task",
+    convertingToTask: "Converting...",
   },
   views: {
     list: "List",
@@ -191,6 +202,8 @@ export const en = {
     statusDone: "Done",
     itemsLabel: "items",
     toggleTaskDone: "Toggle task status",
+    convertToTask: "Convert to Task",
+    convertingToTask: "Converting...",
   },
   smartInput: {
     title: "Smart Input",
@@ -360,6 +373,17 @@ export interface Translations {
     reloadFromDisk: string;
     findButton: string;
     rawTextareaLabel: string;
+    wikiLinkEmpty: string;
+    wikiLinkCreateOption: string;
+    wikiLinkAutocompleteLabel: string;
+    wikiLinkUnresolvedPrefix: string;
+    wikiLinkCreateNote: string;
+    backlinksTitle: string;
+    backlinksEmpty: string;
+    expandBacklinks: string;
+    collapseBacklinks: string;
+    convertToTask: string;
+    convertingToTask: string;
   };
   views: {
     list: string;
@@ -404,6 +428,8 @@ export interface Translations {
     statusDone: string;
     itemsLabel: string;
     toggleTaskDone: string;
+    convertToTask: string;
+    convertingToTask: string;
   };
   smartInput: {
     title: string;

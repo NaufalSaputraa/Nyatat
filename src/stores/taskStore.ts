@@ -1,14 +1,22 @@
 import { create } from "zustand";
 import { isTaskStatusDone } from "../lib/taskUtils";
 import {
+  convertToTask as ipcConvertToTask,
   formatAppError,
   listAllTasks,
   listFolderItems,
   toggleInlineTask as ipcToggleInlineTask,
   updateNoteProperties as ipcUpdateNoteProperties,
 } from "../lib/tauri";
-import type { Priority, TaskItem, ToggleTaskResult } from "../types/ipc";
+import type {
+  ConvertToTaskResult,
+  NoteDocument,
+  Priority,
+  TaskItem,
+  ToggleTaskResult,
+} from "../types/ipc";
 import { useEditorStore } from "./editorStore";
+import { useWorkspaceStore } from "./workspaceStore";
 
 export const UNDO_TOAST_DURATION_MS = 4000;
 
@@ -57,6 +65,11 @@ interface TaskState {
     patch: Record<string, unknown>,
     options?: { skipUndoToast?: boolean; label?: string }
   ) => Promise<string | null>;
+  convertInlineTaskToPage: (
+    relPath: string,
+    lineIndex: number,
+    options?: { expectedHash?: string }
+  ) => Promise<ConvertToTaskResult | null>;
   bulkMarkDone: (items: TaskItem[], label?: string) => Promise<void>;
   bulkSetPriority: (
     items: TaskItem[],
@@ -234,6 +247,85 @@ function propagateHashAndProperties(
     };
   });
   return changed ? next : list;
+}
+
+function taskItemFromNoteDocument(doc: NoteDocument): TaskItem | null {
+  const fm = doc.frontmatter ?? {};
+  const rawStatus = fm.status;
+  const status = typeof rawStatus === "string" ? rawStatus.trim() : "";
+  if (!status) {
+    return null;
+  }
+  const rawPriority = fm.priority;
+  const priority: Priority | null =
+    rawPriority === "high" || rawPriority === "medium" || rawPriority === "low"
+      ? rawPriority
+      : null;
+  const dueDate =
+    typeof fm.due_date === "string"
+      ? fm.due_date
+      : typeof fm.dueDate === "string"
+        ? fm.dueDate
+        : null;
+  const reminderAt =
+    typeof fm.reminder_at === "string"
+      ? fm.reminder_at
+      : typeof fm.reminderAt === "string"
+        ? fm.reminderAt
+        : null;
+  const tags = Array.isArray(fm.tags)
+    ? fm.tags.map(String)
+    : Array.isArray(fm.tag)
+      ? fm.tag.map(String)
+      : [];
+
+  return {
+    kind: "page",
+    pageId: doc.id,
+    relPath: doc.relPath,
+    pageTitle: doc.title,
+    title: doc.title,
+    status,
+    isDone: isTaskStatusDone(status),
+    priority,
+    dueDate,
+    reminderAt,
+    tags,
+    contentHash: doc.contentHash,
+  };
+}
+
+function applyInlineTaskConversion(
+  list: TaskItem[],
+  sourceRelPath: string,
+  lineIndex: number,
+  updatedSourceHash: string,
+  newPageTask: TaskItem | null,
+  appendPageTask: boolean
+): TaskItem[] {
+  const next: TaskItem[] = [];
+  for (const item of list) {
+    if (
+      item.kind === "inline" &&
+      item.relPath === sourceRelPath &&
+      item.lineIndex === lineIndex
+    ) {
+      continue;
+    }
+    if (item.relPath === sourceRelPath) {
+      next.push({ ...item, contentHash: updatedSourceHash });
+    } else {
+      next.push(item);
+    }
+  }
+  if (
+    appendPageTask &&
+    newPageTask &&
+    !next.some((t) => t.kind === "page" && t.relPath === newPageTask.relPath)
+  ) {
+    next.push(newPageTask);
+  }
+  return next;
 }
 
 export const useTaskStore = create<TaskState>((set, get) => ({
@@ -451,6 +543,65 @@ export const useTaskStore = create<TaskState>((set, get) => ({
           .syncAfterExternalMutation(relPath, result.contentHash);
 
         return result.contentHash;
+      } catch (err) {
+        set({ error: formatAppError(err) });
+        throw err;
+      }
+    });
+  },
+
+  convertInlineTaskToPage: (relPath, lineIndex, options) => {
+    return enqueueTaskFileOp<ConvertToTaskResult | null>(relPath, async () => {
+      const stateBefore = get();
+      const expectedHash =
+        options?.expectedHash ??
+        findCurrentHashForPath(stateBefore, relPath, lineIndex) ??
+        useEditorStore.getState().documentsByPath[relPath]?.baseHash ??
+        null;
+      if (expectedHash === null) {
+        return null;
+      }
+
+      try {
+        const result = await ipcConvertToTask(relPath, lineIndex, expectedHash);
+        const newPageTask = taskItemFromNoteDocument(result.taskNote);
+
+        set((state) => {
+          const nextTasks = applyInlineTaskConversion(
+            state.tasks,
+            relPath,
+            lineIndex,
+            result.updatedSourceHash,
+            newPageTask,
+            true
+          );
+          const nextFolderMap: Record<string, TaskItem[]> = {};
+          for (const [folder, items] of Object.entries(state.folderItemsByPath)) {
+            nextFolderMap[folder] = applyInlineTaskConversion(
+              items,
+              relPath,
+              lineIndex,
+              result.updatedSourceHash,
+              newPageTask,
+              folder === "Tasks"
+            );
+          }
+          return {
+            tasks: nextTasks,
+            folderItemsByPath: nextFolderMap,
+            error: null,
+          };
+        });
+
+        await useEditorStore
+          .getState()
+          .syncAfterExternalMutation(relPath, result.updatedSourceHash);
+        await useWorkspaceStore
+          .getState()
+          .refreshTree()
+          .catch(() => undefined);
+
+        return result;
       } catch (err) {
         set({ error: formatAppError(err) });
         throw err;

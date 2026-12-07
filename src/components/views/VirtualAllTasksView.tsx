@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, ChevronDown, ChevronRight, Plus, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Plus, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { isTaskStatusDone } from "../../lib/taskUtils";
@@ -86,6 +86,9 @@ export function VirtualAllTasksView({
   const loadAllTasks = useTaskStore((s) => s.loadAllTasks);
   const bulkMarkDone = useTaskStore((s) => s.bulkMarkDone);
   const bulkSetPriority = useTaskStore((s) => s.bulkSetPriority);
+  const convertInlineTaskToPage = useTaskStore(
+    (s) => s.convertInlineTaskToPage
+  );
   const undoLastAction = useTaskStore((s) => s.undoLastAction);
   const dismissToast = useTaskStore((s) => s.dismissToast);
 
@@ -99,6 +102,7 @@ export function VirtualAllTasksView({
   const [showNewTask, setShowNewTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
+  const [convertingKey, setConvertingKey] = useState<string | null>(null);
 
   const todayStr = getLocalIsoDate();
 
@@ -614,6 +618,44 @@ export function VirtualAllTasksView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-3">
+                    {item.kind === "inline" && item.lineIndex !== undefined && (
+                      <button
+                        type="button"
+                        disabled={convertingKey === itemKey}
+                        onClick={() => {
+                          setFocusedKey(itemKey);
+                          setConvertingKey(itemKey);
+                          void convertInlineTaskToPage(
+                            item.relPath,
+                            item.lineIndex!
+                          )
+                            .catch(() => undefined)
+                            .finally(() => {
+                              setConvertingKey((prev) =>
+                                prev === itemKey ? null : prev
+                              );
+                            });
+                        }}
+                        aria-label={`${copy.views.convertToTask}: ${item.title}`}
+                        title={copy.views.convertToTask}
+                        className="inline-flex h-6 items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <ArrowUpRight
+                          className="h-3 w-3 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {convertingKey === itemKey
+                            ? copy.views.convertingToTask
+                            : copy.views.convertToTask}
+                        </span>
+                      </button>
+                    )}
+
                     {item.tags.slice(0, 2).map((tag) => (
                       <span
                         key={tag}

@@ -23,6 +23,11 @@ export type UndoAction =
       relPath: string;
       previousPatch: Record<string, unknown>;
       label: string;
+    }
+  | {
+      kind: "bulk";
+      actions: UndoAction[];
+      label: string;
     };
 
 export interface UndoToast {
@@ -50,6 +55,12 @@ interface TaskState {
     patch: Record<string, unknown>,
     options?: { skipUndoToast?: boolean; label?: string }
   ) => Promise<string | null>;
+  bulkMarkDone: (items: TaskItem[], label?: string) => Promise<void>;
+  bulkSetPriority: (
+    items: TaskItem[],
+    priority: Priority | null,
+    label?: string
+  ) => Promise<void>;
   undoLastAction: () => Promise<void>;
   dismissToast: () => void;
   reset: () => void;
@@ -92,6 +103,19 @@ function clearToastTimer(): void {
     clearTimeout(toastTimer);
     toastTimer = null;
   }
+}
+
+function scheduleToastDismiss(
+  toastId: number,
+  get: () => TaskState,
+  set: (partial: Partial<TaskState>) => void
+): void {
+  clearToastTimer();
+  toastTimer = setTimeout(() => {
+    if (get().activeToast?.id === toastId) {
+      set({ activeToast: null });
+    }
+  }, UNDO_TOAST_DURATION_MS);
 }
 
 function findCurrentHashForPath(
@@ -167,9 +191,13 @@ function propagateHashAndProperties(
       return { ...item, contentHash: newHash };
     }
     const nextStatus =
-      typeof patch.status === "string" ? patch.status : item.status;
-    const nextDone =
       typeof patch.status === "string"
+        ? patch.status
+        : "status" in patch && patch.status === null
+          ? ""
+          : item.status;
+    const nextDone =
+      "status" in patch
         ? nextStatus.trim().toLowerCase() === "done"
         : item.isDone;
     const nextPriority: Priority | null =
@@ -420,6 +448,97 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     });
   },
 
+  bulkMarkDone: async (items, label) => {
+    const recorded: UndoAction[] = [];
+    for (const item of items) {
+      if (item.kind === "inline") {
+        if (item.lineIndex === undefined || item.isDone) continue;
+        const res = await get().toggleInlineTask(item.relPath, item.lineIndex, {
+          skipUndoToast: true,
+        });
+        if (res) {
+          recorded.push({
+            kind: "inline-toggle",
+            relPath: item.relPath,
+            lineIndex: item.lineIndex,
+            previousIsDone: item.isDone,
+            label: item.title,
+          });
+        }
+      } else {
+        const prevStatus = item.status;
+        const res = await get().updateTaskProperties(
+          item.relPath,
+          { status: "Done" },
+          { skipUndoToast: true }
+        );
+        if (res !== null) {
+          recorded.push({
+            kind: "property-update",
+            relPath: item.relPath,
+            previousPatch: { status: prevStatus || null },
+            label: item.title,
+          });
+        }
+      }
+    }
+    if (recorded.length === 0) return;
+
+    const bulkAction: UndoAction = {
+      kind: "bulk",
+      actions: recorded,
+      label: label ?? `${recorded.length} tasks marked Done`,
+    };
+    const toastId = toastSeq++;
+    set((state) => ({
+      undoStack: [...state.undoStack, bulkAction],
+      activeToast: {
+        id: toastId,
+        message: bulkAction.label,
+        action: bulkAction,
+      },
+    }));
+    scheduleToastDismiss(toastId, get, set);
+  },
+
+  bulkSetPriority: async (items, priority, label) => {
+    const recorded: UndoAction[] = [];
+    for (const item of items) {
+      if (item.kind !== "page") continue;
+      const prevPriority = item.priority;
+      const res = await get().updateTaskProperties(
+        item.relPath,
+        { priority },
+        { skipUndoToast: true }
+      );
+      if (res !== null) {
+        recorded.push({
+          kind: "property-update",
+          relPath: item.relPath,
+          previousPatch: { priority: prevPriority },
+          label: item.title,
+        });
+      }
+    }
+    if (recorded.length === 0) return;
+
+    const bulkAction: UndoAction = {
+      kind: "bulk",
+      actions: recorded,
+      label: label ?? `${recorded.length} tasks updated`,
+    };
+    const toastId = toastSeq++;
+    set((state) => ({
+      undoStack: [...state.undoStack, bulkAction],
+      activeToast: {
+        id: toastId,
+        message: bulkAction.label,
+        action: bulkAction,
+      },
+    }));
+    scheduleToastDismiss(toastId, get, set);
+  },
+
   undoLastAction: async () => {
     const stack = get().undoStack;
     if (stack.length === 0) {
@@ -433,15 +552,23 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       activeToast: null,
     });
 
-    if (last.kind === "inline-toggle") {
-      await get().toggleInlineTask(last.relPath, last.lineIndex, {
-        skipUndoToast: true,
-      });
-    } else {
-      await get().updateTaskProperties(last.relPath, last.previousPatch, {
-        skipUndoToast: true,
-      });
-    }
+    const applySingleUndo = async (action: UndoAction): Promise<void> => {
+      if (action.kind === "inline-toggle") {
+        await get().toggleInlineTask(action.relPath, action.lineIndex, {
+          skipUndoToast: true,
+        });
+      } else if (action.kind === "property-update") {
+        await get().updateTaskProperties(action.relPath, action.previousPatch, {
+          skipUndoToast: true,
+        });
+      } else {
+        for (let i = action.actions.length - 1; i >= 0; i -= 1) {
+          await applySingleUndo(action.actions[i]);
+        }
+      }
+    };
+
+    await applySingleUndo(last);
   },
 
   dismissToast: () => {

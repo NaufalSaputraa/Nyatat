@@ -1,0 +1,451 @@
+import { useEffect, useState } from "react";
+import {
+  observeElementRect,
+  type Rect,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
+import { FilePlus2, FileText } from "lucide-react";
+import type { Translations } from "../../i18n/en";
+import {
+  listTemplates,
+  toggleInlineTask as ipcToggleInlineTask,
+  updateNoteProperties as ipcUpdateNoteProperties,
+} from "../../lib/tauri";
+import { useTaskStore } from "../../stores/taskStore";
+import { useWorkspaceStore } from "../../stores/workspaceStore";
+import type { Priority, TaskItem, TemplateInfo } from "../../types/ipc";
+
+export const DEFAULT_KANBAN_COLUMNS = ["To Do", "In Progress", "Done"];
+
+export function observeScrollRect<T extends Element>(
+  instance: Virtualizer<T, Element>,
+  cb: (rect: Rect) => void
+) {
+  return observeElementRect(instance, (rect) => {
+    if (rect.height === 0 && rect.width === 0) {
+      cb({ width: 800, height: 600 });
+    } else {
+      cb(rect);
+    }
+  });
+}
+
+export function getTaskItemKey(item: TaskItem): string {
+  return item.kind === "inline" && item.lineIndex !== undefined
+    ? `${item.relPath}#L${item.lineIndex}`
+    : item.relPath;
+}
+
+export function getLocalIsoDate(date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function getPreviousIsoDate(dateStr: string): string {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    return getLocalIsoDate(yesterday);
+  }
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  dt.setDate(dt.getDate() - 1);
+  return getLocalIsoDate(dt);
+}
+
+export function normalizeDateKey(raw: string | null | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : "";
+}
+
+export function isEditingTextElement(target: EventTarget | null): boolean {
+  const isTextNode = (node: unknown): boolean => {
+    if (!node || typeof node !== "object" || !("tagName" in node)) {
+      return false;
+    }
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") {
+      return true;
+    }
+    if (el.isContentEditable) {
+      return true;
+    }
+    if (
+      typeof el.closest === "function" &&
+      el.closest('[contenteditable="true"], [contenteditable=""]')
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  return (
+    isTextNode(typeof document !== "undefined" ? document.activeElement : null) ||
+    isTextNode(target)
+  );
+}
+
+export function getNextStatus(
+  currentStatus: string,
+  columns: string[] = DEFAULT_KANBAN_COLUMNS
+): string {
+  const list = columns.length > 0 ? columns : DEFAULT_KANBAN_COLUMNS;
+  const idx = list.findIndex(
+    (c) => c.toLowerCase() === currentStatus.trim().toLowerCase()
+  );
+  if (idx < 0) {
+    return list[0];
+  }
+  return list[(idx + 1) % list.length];
+}
+
+export function getNextPriority(current: Priority | null): Priority | null {
+  const order: Array<Priority | null> = [null, "low", "medium", "high"];
+  const idx = order.indexOf(current);
+  return order[(idx + 1) % order.length];
+}
+
+export async function toggleOrCycleTaskStatus(
+  item: TaskItem,
+  columns: string[] = DEFAULT_KANBAN_COLUMNS
+): Promise<void> {
+  const store = useTaskStore.getState();
+  if (item.kind === "inline" && item.lineIndex !== undefined) {
+    const res = await store.toggleInlineTask(item.relPath, item.lineIndex);
+    if (res === null) {
+      await ipcToggleInlineTask(item.relPath, item.lineIndex, item.contentHash);
+    }
+    return;
+  }
+
+  const nextStatus = getNextStatus(item.status, columns);
+  const res = await store.updateTaskProperties(item.relPath, {
+    status: nextStatus,
+  });
+  if (res === null) {
+    await ipcUpdateNoteProperties(
+      item.relPath,
+      { status: nextStatus },
+      item.contentHash
+    );
+  }
+}
+
+export async function cycleTaskPriority(item: TaskItem): Promise<void> {
+  if (item.kind !== "page") return;
+  const nextPriority = getNextPriority(item.priority);
+  const store = useTaskStore.getState();
+  const res = await store.updateTaskProperties(item.relPath, {
+    priority: nextPriority,
+  });
+  if (res === null) {
+    await ipcUpdateNoteProperties(
+      item.relPath,
+      { priority: nextPriority },
+      item.contentHash
+    );
+  }
+}
+
+export function StatusRingIcon({
+  status,
+  isDone,
+  size = 15,
+}: {
+  status: string;
+  isDone: boolean;
+  size?: number;
+}) {
+  const normalized = status.trim().toLowerCase();
+  const done = isDone || normalized === "done";
+  const inProgress =
+    !done && (normalized === "in progress" || normalized === "in_progress");
+
+  if (done) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <circle cx="8" cy="8" r="6.5" fill="var(--success)" />
+        <path
+          d="M5 8.2L7 10.2L11 6"
+          stroke="var(--accent-fg)"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (inProgress) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        className="shrink-0"
+      >
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          stroke="var(--warning)"
+          strokeWidth="1.6"
+        />
+        <path d="M8 3.5A4.5 4.5 0 0 1 8 12.5V3.5Z" fill="var(--warning)" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        stroke="var(--text-secondary)"
+        strokeWidth="1.5"
+        strokeDasharray={normalized ? undefined : "2.5 2"}
+      />
+    </svg>
+  );
+}
+
+export function PrioritySignalIcon({
+  priority,
+  size = 14,
+}: {
+  priority: Priority | null;
+  size?: number;
+}) {
+  const activeBars =
+    priority === "high" ? 3 : priority === "medium" ? 2 : priority === "low" ? 1 : 0;
+  const activeColor =
+    priority === "high"
+      ? "var(--danger)"
+      : priority === "medium"
+        ? "var(--warning)"
+        : "var(--text-secondary)";
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect
+        x="1.5"
+        y="8"
+        width="2.5"
+        height="4.5"
+        rx="0.75"
+        fill={activeBars >= 1 ? activeColor : "var(--text-secondary)"}
+        opacity={activeBars >= 1 ? 1 : 0.24}
+      />
+      <rect
+        x="5.75"
+        y="5"
+        width="2.5"
+        height="7.5"
+        rx="0.75"
+        fill={activeBars >= 2 ? activeColor : "var(--text-secondary)"}
+        opacity={activeBars >= 2 ? 1 : 0.24}
+      />
+      <rect
+        x="10"
+        y="2"
+        width="2.5"
+        height="10.5"
+        rx="0.75"
+        fill={activeBars >= 3 ? activeColor : "var(--text-secondary)"}
+        opacity={activeBars >= 3 ? 1 : 0.24}
+      />
+    </svg>
+  );
+}
+
+interface NewNoteTemplatePickerProps {
+  folderRelPath: string;
+  copy: Translations;
+  onCreated?: () => void;
+}
+
+export function NewNoteTemplatePicker({
+  folderRelPath,
+  copy,
+  onCreated,
+}: NewNoteTemplatePickerProps) {
+  const createAndOpenNote = useWorkspaceStore((s) => s.createAndOpenNote);
+  const [open, setOpen] = useState(false);
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [title, setTitle] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    void listTemplates()
+      .then((items) => {
+        if (!cancelled) {
+          setTemplates(items);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTemplates([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const handleCreate = async (templateRelPath?: string) => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const resolvedTitle = title.trim() || copy.sidebar.newNotePlaceholder;
+      await createAndOpenNote(
+        folderRelPath,
+        resolvedTitle,
+        templateRelPath ?? null
+      );
+      setTitle("");
+      setOpen(false);
+      onCreated?.();
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+        style={{
+          backgroundColor: "var(--accent)",
+          color: "var(--accent-fg)",
+        }}
+      >
+        <FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>{copy.views.newButton}</span>
+      </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label={copy.views.templatesLabel}
+          className="absolute top-10 right-0 z-30 w-64 rounded-xl border p-3 shadow-lg"
+          style={{
+            borderColor: "var(--border-strong)",
+            backgroundColor: "var(--bg-elevated)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={copy.views.newNoteTitlePlaceholder}
+            aria-label={copy.views.newNoteTitlePlaceholder}
+            className="mb-2.5 w-full rounded-lg border px-2.5 py-1.5 text-xs"
+            style={{
+              borderColor: "var(--border-strong)",
+              backgroundColor: "var(--bg-canvas)",
+              color: "var(--text-primary)",
+            }}
+          />
+
+          <p
+            className="mb-1.5 text-[10px] font-semibold tracking-wider uppercase"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {copy.views.templatesLabel}
+          </p>
+
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              disabled={creating}
+              onClick={() => void handleCreate()}
+              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
+            >
+              <FileText
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: "var(--text-secondary)" }}
+                aria-hidden="true"
+              />
+              <span>{copy.views.blankNote}</span>
+            </button>
+
+            {loading ? (
+              <p
+                className="px-2 py-1 text-xs"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                ...
+              </p>
+            ) : templates.length === 0 ? (
+              <p
+                className="px-2 py-1 text-[11px]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {copy.views.noTemplates}
+              </p>
+            ) : (
+              templates.map((tpl) => (
+                <button
+                  key={tpl.relPath}
+                  type="button"
+                  disabled={creating}
+                  onClick={() => void handleCreate(tpl.relPath)}
+                  className="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+                >
+                  <FileText
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{tpl.name}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

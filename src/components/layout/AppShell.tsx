@@ -16,6 +16,9 @@ import { useWorkspaceStore, type WorkspaceTab } from "../../stores/workspaceStor
 import type { ReminderDuePayload } from "../../types/ipc";
 import { TiptapEditor } from "../editor/TiptapEditor";
 import { Sidebar } from "../sidebar/Sidebar";
+import { DailyNoteView } from "../views/DailyNoteView";
+import { FolderViewContainer } from "../views/FolderViewContainer";
+import { VirtualAllTasksView } from "../views/VirtualAllTasksView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SidePeekDrawer } from "./SidePeekDrawer";
 import { TopBar } from "./TopBar";
@@ -167,7 +170,11 @@ export function AppShell({
   };
 
   const renderDefaultTab = (tab: WorkspaceTab) => {
-    if (tab.kind === "note" || tab.kind === "today") {
+    if (tab.kind === "today") {
+      return <DailyNoteView date={tab.date} />;
+    }
+
+    if (tab.kind === "note") {
       const doc = activeSession?.document;
       if (!doc) {
         return (
@@ -181,29 +188,16 @@ export function AppShell({
       return <TiptapEditor relPath={doc.relPath} />;
     }
 
-    return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-6 py-8">
-        <p
-          className="text-xs font-semibold tracking-wider uppercase"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          {tab.kind === "folder"
-            ? copy.workspace.folderViewLabel
-            : copy.workspace.allTasksLabel}
-        </p>
-        <h1
-          className="text-2xl font-semibold tracking-tight"
-          style={{ color: "var(--text-primary)" }}
-        >
-          {tab.title}
-        </h1>
-        {tab.relPath && (
-          <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-            {tab.relPath}
-          </p>
-        )}
-      </div>
-    );
+    if (tab.kind === "folder") {
+      return (
+        <FolderViewContainer
+          folderRelPath={tab.relPath ?? ""}
+          title={tab.title}
+        />
+      );
+    }
+
+    return <VirtualAllTasksView showToast={false} />;
   };
 
   return (

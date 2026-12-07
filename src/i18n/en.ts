@@ -147,6 +147,50 @@ export const en = {
     findButton: "Find (Ctrl+F)",
     rawTextareaLabel: "Raw Markdown editor",
   },
+  views: {
+    list: "List",
+    table: "Table",
+    kanban: "Kanban",
+    noStatus: "No Status",
+    collapseColumn: "Collapse column",
+    expandColumn: "Expand column",
+    dragCard: "Drag card",
+    emptyFolder: "No notes or tasks in this folder yet.",
+    newButton: "+ New",
+    newNoteTitlePlaceholder: "Note title...",
+    blankNote: "Blank note",
+    templatesLabel: "Templates",
+    noTemplates: "No templates in Templates/",
+    createNote: "Create",
+    colTitle: "Title",
+    colStatus: "Status",
+    colPriority: "Priority",
+    colDueDate: "Due date",
+    colTags: "Tags",
+    groupOverdue: "Overdue",
+    groupToday: "Today",
+    groupUpcoming: "Upcoming",
+    groupNoDate: "No Date",
+    groupCompleted: "Completed",
+    emptyAllTasks: "No tasks found across your workspace.",
+    newTaskPlaceholder: "New task title...",
+    addTask: "Add Task",
+    shortcutsHint: "Shortcuts: C new · J/K move · S status · P priority · X select",
+    selectedSuffix: "selected",
+    markDone: "Mark Done",
+    setPriority: "Set Priority",
+    clearSelection: "Clear",
+    dailyTitle: "Daily Note",
+    migrateYesterday: "Move incomplete tasks from yesterday",
+    migrating: "Moving...",
+    migratedCount: "moved from yesterday",
+    noTasksToMigrate: "No incomplete tasks from yesterday",
+    statusTodo: "To Do",
+    statusInProgress: "In Progress",
+    statusDone: "Done",
+    itemsLabel: "items",
+    toggleTaskDone: "Toggle task status",
+  },
 } as const;
 
 export interface Translations {
@@ -283,5 +327,49 @@ export interface Translations {
     reloadFromDisk: string;
     findButton: string;
     rawTextareaLabel: string;
+  };
+  views: {
+    list: string;
+    table: string;
+    kanban: string;
+    noStatus: string;
+    collapseColumn: string;
+    expandColumn: string;
+    dragCard: string;
+    emptyFolder: string;
+    newButton: string;
+    newNoteTitlePlaceholder: string;
+    blankNote: string;
+    templatesLabel: string;
+    noTemplates: string;
+    createNote: string;
+    colTitle: string;
+    colStatus: string;
+    colPriority: string;
+    colDueDate: string;
+    colTags: string;
+    groupOverdue: string;
+    groupToday: string;
+    groupUpcoming: string;
+    groupNoDate: string;
+    groupCompleted: string;
+    emptyAllTasks: string;
+    newTaskPlaceholder: string;
+    addTask: string;
+    shortcutsHint: string;
+    selectedSuffix: string;
+    markDone: string;
+    setPriority: string;
+    clearSelection: string;
+    dailyTitle: string;
+    migrateYesterday: string;
+    migrating: string;
+    migratedCount: string;
+    noTasksToMigrate: string;
+    statusTodo: string;
+    statusInProgress: string;
+    statusDone: string;
+    itemsLabel: string;
+    toggleTaskDone: string;
   };
 }

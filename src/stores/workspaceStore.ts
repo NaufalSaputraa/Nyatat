@@ -1,0 +1,663 @@
+import { create } from "zustand";
+import {
+  createNote,
+  formatAppError,
+  getAppConfig,
+  getWorkspaceTree,
+  openDailyNote,
+  openWorkspace,
+  saveNote,
+  saveWorkspaceConfig,
+} from "../lib/tauri";
+import type {
+  FileTreeNode,
+  FolderViewConfig,
+  NoteDocument,
+  WorkspaceConfig,
+  WorkspaceInfo,
+} from "../types/ipc";
+import { useEditorStore } from "./editorStore";
+
+export type ThemeMode = "light" | "dark" | "system";
+export type LanguageCode = "id" | "en";
+
+export type TabKind = "note" | "folder" | "all-tasks" | "today";
+
+export interface WorkspaceTab {
+  id: string;
+  kind: TabKind;
+  title: string;
+  relPath?: string;
+  date?: string;
+}
+
+export interface NavHistoryEntry {
+  kind: TabKind;
+  title: string;
+  relPath?: string;
+  date?: string;
+}
+
+interface WorkspaceState {
+  workspaceInfo: WorkspaceInfo | null;
+  tree: FileTreeNode[];
+  pinnedPaths: string[];
+  folderViews: Record<string, FolderViewConfig>;
+  minimizeToTray: boolean;
+  theme: ThemeMode;
+  language: LanguageCode;
+  isIndexing: boolean;
+  indexProgress: { processed: number; total: number } | null;
+  sidebarCollapsed: boolean;
+  expandedFolders: Record<string, boolean>;
+  tabs: WorkspaceTab[];
+  activeTabId: string | null;
+  history: NavHistoryEntry[];
+  historyIndex: number;
+  sidePeekRelPath: string | null;
+  error: string | null;
+
+  initializeApp: () => Promise<void>;
+  openWorkspaceAt: (path: string) => Promise<WorkspaceInfo>;
+  refreshTree: () => Promise<FileTreeNode[]>;
+  handleIndexProgress: (processed: number, total: number, done: boolean) => Promise<void>;
+  setTree: (tree: FileTreeNode[]) => void;
+
+  openNoteTab: (relPath: string, title?: string) => Promise<NoteDocument>;
+  openFolderTab: (folderRelPath: string, title?: string) => void;
+  openAllTasksTab: () => void;
+  openTodayTab: (date?: string) => Promise<NoteDocument>;
+  activateTab: (tabId: string) => Promise<void>;
+  closeTab: (tabId: string) => Promise<void>;
+
+  goBack: () => Promise<void>;
+  goForward: () => Promise<void>;
+
+  openSidePeek: (relPath: string) => void;
+  closeSidePeek: () => void;
+
+  toggleSidebar: () => void;
+  toggleFolderExpanded: (relPath: string) => void;
+  togglePinPath: (relPath: string) => Promise<void>;
+  setFolderView: (folderRelPath: string, config: FolderViewConfig) => Promise<void>;
+  setTheme: (theme: ThemeMode) => Promise<void>;
+  cycleTheme: () => Promise<void>;
+  setLanguage: (lang: LanguageCode) => void;
+  createAndOpenNote: (folderRelPath: string, title: string, templateRelPath?: string | null) => Promise<NoteDocument>;
+  reset: () => void;
+}
+
+const seededWorkspaces = new Set<string>();
+
+function resolveSystemTheme(): "light" | "dark" {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return "light";
+}
+
+export function applyThemeToDocument(theme: ThemeMode): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const resolved = theme === "system" ? resolveSystemTheme() : theme;
+  document.documentElement.dataset.theme = resolved;
+}
+
+function makeTabId(entry: NavHistoryEntry): string {
+  switch (entry.kind) {
+    case "note":
+      return `note:${entry.relPath ?? ""}`;
+    case "folder":
+      return `folder:${entry.relPath ?? ""}`;
+    case "today":
+      return `today:${entry.date ?? "today"}`;
+    case "all-tasks":
+      return "all-tasks";
+  }
+}
+
+function isSameNavEntry(a: NavHistoryEntry, b: NavHistoryEntry): boolean {
+  return (
+    a.kind === b.kind &&
+    (a.relPath ?? "") === (b.relPath ?? "") &&
+    (a.date ?? "") === (b.date ?? "")
+  );
+}
+
+function countTreeFiles(nodes: FileTreeNode[]): number {
+  let count = 0;
+  for (const node of nodes) {
+    if (node.isDir) {
+      if (node.children) {
+        count += countTreeFiles(node.children);
+      }
+    } else {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function todayIsoDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function deriveNoteTitle(relPath: string): string {
+  const leaf = relPath.split("/").pop() ?? relPath;
+  return leaf.replace(/\.md$/i, "") || relPath;
+}
+
+async function seedStarterWorkspaceIfEmpty(rootPath: string): Promise<boolean> {
+  if (seededWorkspaces.has(rootPath)) {
+    return false;
+  }
+  seededWorkspaces.add(rootPath);
+
+  const welcomeDoc = await createNote("", "Mulai di Sini");
+  const welcomeBody = [
+    "# Selamat datang di Nyatat",
+    "",
+    "Workspace ini menyimpan seluruh catatan Anda sebagai berkas `.md` biasa.",
+    "",
+    "## Mulai cepat",
+    "- [ ] Coba klik **Hari Ini** di sidebar untuk membuka catatan harian",
+    "- [ ] Buka folder **Tasks** untuk melihat tampilan List, Table, dan Kanban",
+    "- [ ] Tekan `Ctrl+Shift+Space` untuk mencatat cepat dengan **Smart Input**",
+    "",
+    "Catatan terkait: [[Tasks/Rencanakan minggu ini]]",
+    "",
+  ].join("\n");
+  await saveNote(welcomeDoc.relPath, welcomeDoc.contentHash, {
+    rawContent: welcomeBody,
+  });
+
+  const starterCards: Array<{
+    title: string;
+    status: string;
+    priority: "high" | "medium" | "low";
+    tags: string[];
+    body: string;
+  }> = [
+    {
+      title: "Rencanakan minggu ini",
+      status: "To Do",
+      priority: "high",
+      tags: ["planning"],
+      body: "Tentukan 3 prioritas utama untuk minggu ini.\n\n- [ ] Pilih 3 fokus utama\n- [ ] Jadwalkan waktu kerja mendalam\n",
+    },
+    {
+      title: "Catat ide cepat dengan Smart Input",
+      status: "In Progress",
+      priority: "medium",
+      tags: ["tips"],
+      body: "Gunakan Smart Input untuk membuat task atau pengingat dengan cepat, misal: `ingatkan bayar tagihan besok jam 09:00 !!!`.\n",
+    },
+    {
+      title: "Review catatan harian",
+      status: "Done",
+      priority: "low",
+      tags: ["daily"],
+      body: "Semua task yang belum selesai di hari sebelumnya bisa dipindahkan ke hari ini dengan 1 klik.\n",
+    },
+  ];
+
+  for (const card of starterCards) {
+    const doc = await createNote("Tasks", card.title);
+    await saveNote(doc.relPath, doc.contentHash, {
+      bodyMarkdown: card.body,
+      properties: {
+        status: card.status,
+        priority: card.priority,
+        tags: card.tags,
+      },
+    });
+  }
+
+  return true;
+}
+
+function buildWorkspaceConfigSnapshot(state: WorkspaceState): WorkspaceConfig {
+  return {
+    theme: state.theme,
+    pinnedPaths: state.pinnedPaths,
+    lastOpenedPath: state.tabs.find((t) => t.id === state.activeTabId)?.relPath ?? null,
+    folderViews: state.folderViews,
+    minimizeToTray: state.minimizeToTray,
+  };
+}
+
+export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
+  const pushOrActivateEntry = (
+    entry: NavHistoryEntry,
+    pushHistory: boolean
+  ) => {
+    const id = makeTabId(entry);
+    set((state) => {
+      const existingIdx = state.tabs.findIndex((t) => t.id === id);
+      const nextTabs =
+        existingIdx >= 0
+          ? state.tabs.map((t, idx) =>
+              idx === existingIdx ? { ...t, title: entry.title } : t
+            )
+          : [...state.tabs, { id, ...entry }];
+
+      if (!pushHistory) {
+        return { tabs: nextTabs, activeTabId: id };
+      }
+
+      const sliced = state.history.slice(0, state.historyIndex + 1);
+      const last = sliced[sliced.length - 1];
+      if (last && isSameNavEntry(last, entry)) {
+        return { tabs: nextTabs, activeTabId: id };
+      }
+      const nextHistory = [...sliced, entry];
+      return {
+        tabs: nextTabs,
+        activeTabId: id,
+        history: nextHistory,
+        historyIndex: nextHistory.length - 1,
+      };
+    });
+  };
+
+  return {
+    workspaceInfo: null,
+    tree: [],
+    pinnedPaths: [],
+    folderViews: {},
+    minimizeToTray: true,
+    theme: "light",
+    language: "id",
+    isIndexing: false,
+    indexProgress: null,
+    sidebarCollapsed: false,
+    expandedFolders: { Tasks: true, Daily: true },
+    tabs: [],
+    activeTabId: null,
+    history: [],
+    historyIndex: -1,
+    sidePeekRelPath: null,
+    error: null,
+
+    initializeApp: async () => {
+      try {
+        const cfg = await getAppConfig();
+        const lang: LanguageCode = cfg.language === "en" ? "en" : "id";
+        const themeRaw = cfg.workspaceConfig?.theme;
+        const theme: ThemeMode =
+          themeRaw === "dark" || themeRaw === "system" ? themeRaw : "light";
+        applyThemeToDocument(theme);
+        set({
+          language: lang,
+          theme,
+          minimizeToTray: cfg.minimizeToTray,
+          pinnedPaths: cfg.workspaceConfig?.pinnedPaths ?? [],
+          folderViews: cfg.workspaceConfig?.folderViews ?? {},
+        });
+        if (cfg.lastWorkspace) {
+          await get().openWorkspaceAt(cfg.lastWorkspace);
+        }
+      } catch (err) {
+        set({ error: formatAppError(err) });
+      }
+    },
+
+    openWorkspaceAt: async (path) => {
+      set({ error: null });
+      useEditorStore.getState().reset();
+      try {
+        const info = await openWorkspace(path);
+        const cfg = await getAppConfig();
+        const wsCfg = cfg.workspaceConfig;
+        const theme: ThemeMode =
+          wsCfg?.theme === "dark" || wsCfg?.theme === "system"
+            ? wsCfg.theme
+            : "light";
+        applyThemeToDocument(theme);
+
+        const tree = await getWorkspaceTree();
+        set({
+          workspaceInfo: info,
+          tree,
+          pinnedPaths: wsCfg?.pinnedPaths ?? [],
+          folderViews: wsCfg?.folderViews ?? {},
+          minimizeToTray: wsCfg?.minimizeToTray ?? cfg.minimizeToTray,
+          theme,
+          isIndexing: info.isIndexing,
+          indexProgress: null,
+          tabs: [],
+          activeTabId: null,
+          history: [],
+          historyIndex: -1,
+          sidePeekRelPath: null,
+        });
+
+        if (!info.isIndexing && info.totalPages === 0 && countTreeFiles(tree) === 0) {
+          const seeded = await seedStarterWorkspaceIfEmpty(info.rootPath);
+          if (seeded) {
+            const refreshedTree = await getWorkspaceTree();
+            set({ tree: refreshedTree });
+            await get().openNoteTab("Mulai di Sini.md", "Mulai di Sini");
+            return info;
+          }
+        }
+
+        if (wsCfg?.lastOpenedPath) {
+          try {
+            await get().openNoteTab(wsCfg.lastOpenedPath);
+          } catch {
+            // Last opened note may have been moved/deleted externally
+          }
+        }
+
+        return info;
+      } catch (err) {
+        set({ error: formatAppError(err) });
+        throw err;
+      }
+    },
+
+    refreshTree: async () => {
+      const tree = await getWorkspaceTree();
+      set({ tree });
+      return tree;
+    },
+
+    handleIndexProgress: async (processed, total, done) => {
+      set({
+        isIndexing: !done,
+        indexProgress: done ? null : { processed, total },
+      });
+      if (!done) {
+        return;
+      }
+      const info = get().workspaceInfo;
+      if (!info) {
+        return;
+      }
+      const tree = await getWorkspaceTree();
+      set((state) => ({
+        tree,
+        isIndexing: false,
+        workspaceInfo: state.workspaceInfo
+          ? { ...state.workspaceInfo, totalPages: total, isIndexing: false }
+          : null,
+      }));
+
+      if (total === 0 && countTreeFiles(tree) === 0) {
+        const seeded = await seedStarterWorkspaceIfEmpty(info.rootPath);
+        if (seeded) {
+          const refreshedTree = await getWorkspaceTree();
+          set({ tree: refreshedTree });
+          await get().openNoteTab("Mulai di Sini.md", "Mulai di Sini");
+        }
+      }
+    },
+
+    setTree: (tree) => {
+      set({ tree });
+    },
+
+    openNoteTab: async (relPath, title) => {
+      const doc = await useEditorStore.getState().openNote(relPath);
+      pushOrActivateEntry(
+        {
+          kind: "note",
+          relPath: doc.relPath,
+          title: title ?? (doc.title || deriveNoteTitle(doc.relPath)),
+        },
+        true
+      );
+      return doc;
+    },
+
+    openFolderTab: (folderRelPath, title) => {
+      const folderName =
+        title ?? (folderRelPath.split("/").pop() || get().workspaceInfo?.name || "Folder");
+      pushOrActivateEntry(
+        {
+          kind: "folder",
+          relPath: folderRelPath,
+          title: folderName,
+        },
+        true
+      );
+    },
+
+    openAllTasksTab: () => {
+      pushOrActivateEntry(
+        {
+          kind: "all-tasks",
+          title: get().language === "id" ? "Semua Task" : "All Tasks",
+        },
+        true
+      );
+    },
+
+    openTodayTab: async (date) => {
+      const targetDate = date ?? todayIsoDate();
+      const doc = await openDailyNote(targetDate);
+      useEditorStore.getState().setActiveDocument(doc);
+      pushOrActivateEntry(
+        {
+          kind: "today",
+          relPath: doc.relPath,
+          date: targetDate,
+          title: targetDate,
+        },
+        true
+      );
+      await get().refreshTree().catch(() => undefined);
+      return doc;
+    },
+
+    activateTab: async (tabId) => {
+      const tab = get().tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+
+      if (tab.kind === "note" && tab.relPath) {
+        await useEditorStore.getState().openNote(tab.relPath);
+      } else if (tab.kind === "today") {
+        const doc = await openDailyNote(tab.date);
+        useEditorStore.getState().setActiveDocument(doc);
+      }
+
+      pushOrActivateEntry(
+        {
+          kind: tab.kind,
+          title: tab.title,
+          relPath: tab.relPath,
+          date: tab.date,
+        },
+        true
+      );
+    },
+
+    closeTab: async (tabId) => {
+      const { tabs, activeTabId } = get();
+      const idx = tabs.findIndex((t) => t.id === tabId);
+      if (idx < 0) return;
+
+      const closingTab = tabs[idx];
+      if (closingTab.relPath) {
+        await useEditorStore
+          .getState()
+          .flushPendingSave(closingTab.relPath)
+          .catch(() => undefined);
+      }
+
+      const nextTabs = tabs.filter((t) => t.id !== tabId);
+      let nextActiveId = activeTabId;
+      if (activeTabId === tabId) {
+        if (nextTabs.length === 0) {
+          nextActiveId = null;
+        } else {
+          const fallbackIdx = Math.min(idx, nextTabs.length - 1);
+          nextActiveId = nextTabs[fallbackIdx].id;
+          const nextTab = nextTabs[fallbackIdx];
+          if (nextTab.relPath && (nextTab.kind === "note" || nextTab.kind === "today")) {
+            await useEditorStore
+              .getState()
+              .openNote(nextTab.relPath)
+              .catch(() => undefined);
+          }
+        }
+      }
+
+      set({
+        tabs: nextTabs,
+        activeTabId: nextActiveId,
+      });
+    },
+
+    goBack: async () => {
+      const { history, historyIndex } = get();
+      if (historyIndex <= 0) return;
+      const targetIdx = historyIndex - 1;
+      const entry = history[targetIdx];
+      set({ historyIndex: targetIdx });
+
+      if (entry.kind === "note" && entry.relPath) {
+        await useEditorStore.getState().openNote(entry.relPath);
+      } else if (entry.kind === "today") {
+        const doc = await openDailyNote(entry.date);
+        useEditorStore.getState().setActiveDocument(doc);
+      }
+      pushOrActivateEntry(entry, false);
+    },
+
+    goForward: async () => {
+      const { history, historyIndex } = get();
+      if (historyIndex < 0 || historyIndex >= history.length - 1) return;
+      const targetIdx = historyIndex + 1;
+      const entry = history[targetIdx];
+      set({ historyIndex: targetIdx });
+
+      if (entry.kind === "note" && entry.relPath) {
+        await useEditorStore.getState().openNote(entry.relPath);
+      } else if (entry.kind === "today") {
+        const doc = await openDailyNote(entry.date);
+        useEditorStore.getState().setActiveDocument(doc);
+      }
+      pushOrActivateEntry(entry, false);
+    },
+
+    openSidePeek: (relPath) => {
+      set({ sidePeekRelPath: relPath });
+      void useEditorStore.getState().openNote(relPath).catch(() => undefined);
+    },
+
+    closeSidePeek: () => {
+      set({ sidePeekRelPath: null });
+    },
+
+    toggleSidebar: () => {
+      set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
+    },
+
+    toggleFolderExpanded: (relPath) => {
+      set((state) => ({
+        expandedFolders: {
+          ...state.expandedFolders,
+          [relPath]: !state.expandedFolders[relPath],
+        },
+      }));
+    },
+
+    togglePinPath: async (relPath) => {
+      const exists = get().pinnedPaths.includes(relPath);
+      const nextPinned = exists
+        ? get().pinnedPaths.filter((p) => p !== relPath)
+        : [...get().pinnedPaths, relPath];
+      set({ pinnedPaths: nextPinned });
+      if (get().workspaceInfo) {
+        await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
+          () => undefined
+        );
+        await get().refreshTree().catch(() => undefined);
+      }
+    },
+
+    setFolderView: async (folderRelPath, config) => {
+      set((state) => ({
+        folderViews: {
+          ...state.folderViews,
+          [folderRelPath]: config,
+        },
+      }));
+      if (get().workspaceInfo) {
+        await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
+          () => undefined
+        );
+      }
+    },
+
+    setTheme: async (theme) => {
+      applyThemeToDocument(theme);
+      set({ theme });
+      if (get().workspaceInfo) {
+        await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
+          () => undefined
+        );
+      }
+    },
+
+    cycleTheme: async () => {
+      const order: ThemeMode[] = ["light", "dark", "system"];
+      const current = get().theme;
+      const next = order[(order.indexOf(current) + 1) % order.length];
+      await get().setTheme(next);
+    },
+
+    setLanguage: (lang) => {
+      set({ language: lang });
+    },
+
+    createAndOpenNote: async (folderRelPath, title, templateRelPath) => {
+      const doc = await createNote(folderRelPath, title, templateRelPath);
+      await get().refreshTree().catch(() => undefined);
+      if (folderRelPath) {
+        set((state) => ({
+          expandedFolders: { ...state.expandedFolders, [folderRelPath]: true },
+        }));
+      }
+      useEditorStore.getState().setActiveDocument(doc);
+      pushOrActivateEntry(
+        {
+          kind: "note",
+          relPath: doc.relPath,
+          title: doc.title || deriveNoteTitle(doc.relPath),
+        },
+        true
+      );
+      return doc;
+    },
+
+    reset: () => {
+      set({
+        workspaceInfo: null,
+        tree: [],
+        pinnedPaths: [],
+        folderViews: {},
+        minimizeToTray: true,
+        theme: "light",
+        language: "id",
+        isIndexing: false,
+        indexProgress: null,
+        sidebarCollapsed: false,
+        expandedFolders: { Tasks: true, Daily: true },
+        tabs: [],
+        activeTabId: null,
+        history: [],
+        historyIndex: -1,
+        sidePeekRelPath: null,
+        error: null,
+      });
+    },
+  };
+});

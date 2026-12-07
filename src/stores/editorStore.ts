@@ -1,0 +1,489 @@
+import { create } from "zustand";
+import {
+  formatAppError,
+  isAppError,
+  readNote,
+  saveNote,
+  type SaveNoteOptions,
+  updateNoteProperties,
+} from "../lib/tauri";
+import type { AppError, NoteDocument, SaveNoteResult } from "../types/ipc";
+
+export const SAVE_DEBOUNCE_MS = 800;
+
+export interface DocumentSession {
+  document: NoteDocument;
+  baseHash: string;
+  pendingBodyMarkdown?: string;
+  pendingRawContent?: string;
+  isDirty: boolean;
+  isSaving: boolean;
+  lastSavedAt: string | null;
+  error: string | null;
+  conflict: { diskHash: string; diskContent: string } | null;
+}
+
+interface EditorState {
+  activeRelPath: string | null;
+  documentsByPath: Record<string, DocumentSession>;
+  isDirty: boolean;
+  isLoading: boolean;
+  openNote: (relPath: string) => Promise<NoteDocument>;
+  setActiveDocument: (doc: NoteDocument) => void;
+  scheduleSaveNote: (relPath: string, payload: SaveNoteOptions) => void;
+  flushPendingSave: (relPath: string) => Promise<SaveNoteResult | null>;
+  flushAllPendingSaves: () => Promise<void>;
+  updateProperties: (
+    relPath: string,
+    patch: Record<string, unknown>
+  ) => Promise<SaveNoteResult | null>;
+  syncExternalHash: (relPath: string, newHash: string) => void;
+  renameDocumentPath: (oldRelPath: string, newRelPath: string) => void;
+  evictDocument: (relPath: string) => void;
+  clearConflict: (relPath: string) => void;
+  reset: () => void;
+}
+
+const writeQueues = new Map<string, Promise<unknown>>();
+const debounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingPayloads = new Map<string, SaveNoteOptions>();
+
+function enqueueWrite<T>(relPath: string, fn: () => Promise<T>): Promise<T> {
+  const previous = writeQueues.get(relPath);
+  let next: Promise<T>;
+  if (!previous) {
+    try {
+      next = fn();
+    } catch (err) {
+      next = Promise.reject(err);
+    }
+  } else {
+    next = previous.then(
+      () => fn(),
+      () => fn()
+    );
+  }
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  writeQueues.set(relPath, tail);
+  tail.finally(() => {
+    if (writeQueues.get(relPath) === tail) {
+      writeQueues.delete(relPath);
+    }
+  });
+  return next;
+}
+
+function clearDebounceTimer(relPath: string): void {
+  const timer = debounceTimers.get(relPath);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    debounceTimers.delete(relPath);
+  }
+}
+
+function computeAnyDirty(docs: Record<string, DocumentSession>): boolean {
+  return Object.values(docs).some((session) => session.isDirty || session.isSaving);
+}
+
+export const useEditorStore = create<EditorState>((set, get) => ({
+  activeRelPath: null,
+  documentsByPath: {},
+  isDirty: false,
+  isLoading: false,
+
+  setActiveDocument: (doc) => {
+    set((state) => {
+      const existing = state.documentsByPath[doc.relPath];
+      const nextDocs: Record<string, DocumentSession> = {
+        ...state.documentsByPath,
+        [doc.relPath]: {
+          document: doc,
+          baseHash: doc.contentHash,
+          pendingBodyMarkdown: existing?.isDirty ? existing.pendingBodyMarkdown : undefined,
+          pendingRawContent: existing?.isDirty ? existing.pendingRawContent : undefined,
+          isDirty: existing?.isDirty ?? false,
+          isSaving: existing?.isSaving ?? false,
+          lastSavedAt: doc.updatedAt,
+          error: null,
+          conflict: null,
+        },
+      };
+      return {
+        activeRelPath: doc.relPath,
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+  },
+
+  openNote: async (relPath) => {
+    set({ isLoading: true });
+    try {
+      const doc = await readNote(relPath);
+      get().setActiveDocument(doc);
+      set({ isLoading: false });
+      return doc;
+    } catch (err) {
+      set({ isLoading: false });
+      throw err;
+    }
+  },
+
+  scheduleSaveNote: (relPath, payload) => {
+    const existingSession = get().documentsByPath[relPath];
+    if (!existingSession) {
+      return;
+    }
+
+    const prevPending = pendingPayloads.get(relPath) ?? {};
+    const mergedPending: SaveNoteOptions = {
+      ...prevPending,
+      ...payload,
+    };
+    pendingPayloads.set(relPath, mergedPending);
+
+    set((state) => {
+      const session = state.documentsByPath[relPath];
+      if (!session) {
+        return state;
+      }
+      const nextDocs: Record<string, DocumentSession> = {
+        ...state.documentsByPath,
+        [relPath]: {
+          ...session,
+          pendingBodyMarkdown:
+            payload.bodyMarkdown !== undefined
+              ? payload.bodyMarkdown
+              : session.pendingBodyMarkdown,
+          pendingRawContent:
+            payload.rawContent !== undefined
+              ? payload.rawContent
+              : session.pendingRawContent,
+          isDirty: true,
+          error: null,
+        },
+      };
+      return {
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+
+    clearDebounceTimer(relPath);
+    const timer = setTimeout(() => {
+      debounceTimers.delete(relPath);
+      void get().flushPendingSave(relPath).catch(() => undefined);
+    }, SAVE_DEBOUNCE_MS);
+    debounceTimers.set(relPath, timer);
+  },
+
+  flushPendingSave: (relPath) => {
+    clearDebounceTimer(relPath);
+    const payload = pendingPayloads.get(relPath);
+    if (!payload) {
+      const activeQueue = writeQueues.get(relPath);
+      if (activeQueue) {
+        return activeQueue.then(() => null);
+      }
+      return Promise.resolve(null);
+    }
+    pendingPayloads.delete(relPath);
+
+    return enqueueWrite<SaveNoteResult | null>(relPath, async () => {
+      const current = get().documentsByPath[relPath];
+      if (!current) {
+        return null;
+      }
+
+      set((state) => {
+        const s = state.documentsByPath[relPath];
+        if (!s) return state;
+        const nextDocs = {
+          ...state.documentsByPath,
+          [relPath]: { ...s, isSaving: true, error: null },
+        };
+        return {
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+        };
+      });
+
+      try {
+        const result = await saveNote(relPath, current.baseHash, payload);
+        const stillPending = pendingPayloads.has(relPath);
+
+        set((state) => {
+          const s = state.documentsByPath[relPath];
+          if (!s) return state;
+          const updatedDoc: NoteDocument = {
+            ...s.document,
+            contentHash: result.contentHash,
+            updatedAt: result.updatedAt,
+            id: result.id,
+            ...(payload.bodyMarkdown !== undefined
+              ? { bodyMarkdown: payload.bodyMarkdown }
+              : {}),
+            ...(payload.rawContent !== undefined
+              ? { rawContent: payload.rawContent }
+              : {}),
+          };
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...s,
+              document: updatedDoc,
+              baseHash: result.contentHash,
+              pendingBodyMarkdown: stillPending ? s.pendingBodyMarkdown : undefined,
+              pendingRawContent: stillPending ? s.pendingRawContent : undefined,
+              isDirty: stillPending,
+              isSaving: false,
+              lastSavedAt: result.updatedAt,
+              error: null,
+              conflict: null,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+
+        return result;
+      } catch (err) {
+        const conflict =
+          isAppError(err) && err.code === "CONFLICT_DETECTED"
+            ? { diskHash: err.diskHash, diskContent: err.diskContent }
+            : null;
+        set((state) => {
+          const s = state.documentsByPath[relPath];
+          if (!s) return state;
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...s,
+              isSaving: false,
+              error: formatAppError(err),
+              conflict,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+        throw err;
+      }
+    });
+  },
+
+  flushAllPendingSaves: async () => {
+    const paths = new Set<string>([
+      ...pendingPayloads.keys(),
+      ...debounceTimers.keys(),
+      ...writeQueues.keys(),
+    ]);
+    await Promise.allSettled(
+      Array.from(paths).map((relPath) => get().flushPendingSave(relPath))
+    );
+  },
+
+  updateProperties: (relPath, patch) => {
+    // Synchronously flush/enqueue any pending debounced save before queueing property update
+    void get().flushPendingSave(relPath).catch(() => undefined);
+
+    return enqueueWrite<SaveNoteResult | null>(relPath, async () => {
+      let session = get().documentsByPath[relPath];
+      if (!session) {
+        const loaded = await readNote(relPath);
+        get().setActiveDocument(loaded);
+        session = get().documentsByPath[relPath];
+      }
+      if (!session) {
+        return null;
+      }
+
+      set((state) => {
+        const s = state.documentsByPath[relPath];
+        if (!s) return state;
+        const nextDocs = {
+          ...state.documentsByPath,
+          [relPath]: { ...s, isSaving: true, error: null },
+        };
+        return {
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+        };
+      });
+
+      try {
+        const result = await updateNoteProperties(relPath, patch, session.baseHash);
+        const stillPending = pendingPayloads.has(relPath);
+
+        set((state) => {
+          const s = state.documentsByPath[relPath];
+          if (!s) return state;
+          const nextFrontmatter: Record<string, unknown> = { ...s.document.frontmatter };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === null || value === undefined) {
+              delete nextFrontmatter[key];
+            } else {
+              nextFrontmatter[key] = value;
+            }
+          }
+          const updatedDoc: NoteDocument = {
+            ...s.document,
+            contentHash: result.contentHash,
+            updatedAt: result.updatedAt,
+            id: result.id,
+            hasFrontmatter: Object.keys(nextFrontmatter).length > 0,
+            frontmatter: nextFrontmatter,
+          };
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...s,
+              document: updatedDoc,
+              baseHash: result.contentHash,
+              isDirty: stillPending || s.isDirty,
+              isSaving: false,
+              lastSavedAt: result.updatedAt,
+              error: null,
+              conflict: null,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+
+        return result;
+      } catch (err) {
+        const conflict =
+          isAppError(err) && err.code === "CONFLICT_DETECTED"
+            ? { diskHash: err.diskHash, diskContent: err.diskContent }
+            : null;
+        set((state) => {
+          const s = state.documentsByPath[relPath];
+          if (!s) return state;
+          const nextDocs: Record<string, DocumentSession> = {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...s,
+              isSaving: false,
+              error: formatAppError(err),
+              conflict,
+            },
+          };
+          return {
+            documentsByPath: nextDocs,
+            isDirty: computeAnyDirty(nextDocs),
+          };
+        });
+        throw err;
+      }
+    });
+  },
+
+  syncExternalHash: (relPath, newHash) => {
+    set((state) => {
+      const s = state.documentsByPath[relPath];
+      if (!s) return state;
+      return {
+        documentsByPath: {
+          ...state.documentsByPath,
+          [relPath]: {
+            ...s,
+            baseHash: newHash,
+            document: {
+              ...s.document,
+              contentHash: newHash,
+            },
+          },
+        },
+      };
+    });
+  },
+
+  renameDocumentPath: (oldRelPath, newRelPath) => {
+    clearDebounceTimer(oldRelPath);
+    const pending = pendingPayloads.get(oldRelPath);
+    if (pending) {
+      pendingPayloads.delete(oldRelPath);
+      pendingPayloads.set(newRelPath, pending);
+    }
+
+    set((state) => {
+      const existing = state.documentsByPath[oldRelPath];
+      if (!existing) {
+        return {
+          activeRelPath:
+            state.activeRelPath === oldRelPath ? newRelPath : state.activeRelPath,
+        };
+      }
+      const nextDocs = { ...state.documentsByPath };
+      delete nextDocs[oldRelPath];
+      nextDocs[newRelPath] = {
+        ...existing,
+        document: {
+          ...existing.document,
+          relPath: newRelPath,
+        },
+      };
+      return {
+        activeRelPath:
+          state.activeRelPath === oldRelPath ? newRelPath : state.activeRelPath,
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+  },
+
+  evictDocument: (relPath) => {
+    clearDebounceTimer(relPath);
+    pendingPayloads.delete(relPath);
+    set((state) => {
+      if (!state.documentsByPath[relPath]) return state;
+      const nextDocs = { ...state.documentsByPath };
+      delete nextDocs[relPath];
+      return {
+        activeRelPath: state.activeRelPath === relPath ? null : state.activeRelPath,
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+  },
+
+  clearConflict: (relPath) => {
+    set((state) => {
+      const s = state.documentsByPath[relPath];
+      if (!s) return state;
+      return {
+        documentsByPath: {
+          ...state.documentsByPath,
+          [relPath]: { ...s, conflict: null, error: null },
+        },
+      };
+    });
+  },
+
+  reset: () => {
+    for (const timer of debounceTimers.values()) {
+      clearTimeout(timer);
+    }
+    debounceTimers.clear();
+    pendingPayloads.clear();
+    writeQueues.clear();
+    set({
+      activeRelPath: null,
+      documentsByPath: {},
+      isDirty: false,
+      isLoading: false,
+    });
+  },
+}));
+
+export type { AppError };

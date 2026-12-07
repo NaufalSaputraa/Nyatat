@@ -3,6 +3,7 @@ import { Bell, CalendarDays, FolderOpen, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import {
+  onCloseRequestedFlush,
   onIndexProgress,
   onOpenToday,
   onReminderDue,
@@ -13,6 +14,7 @@ import { useEditorStore } from "../../stores/editorStore";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore, type WorkspaceTab } from "../../stores/workspaceStore";
 import type { ReminderDuePayload } from "../../types/ipc";
+import { TiptapEditor } from "../editor/TiptapEditor";
 import { Sidebar } from "../sidebar/Sidebar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SidePeekDrawer } from "./SidePeekDrawer";
@@ -51,7 +53,6 @@ export function AppShell({
     const activeTab = tabs.find((t) => t.id === activeTabId);
     return activeTab?.relPath ? s.documentsByPath[activeTab.relPath] : undefined;
   });
-  const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
 
   const activeToast = useTaskStore((s) => s.activeToast);
   const undoLastAction = useTaskStore((s) => s.undoLastAction);
@@ -89,6 +90,9 @@ export function AppShell({
             setDueReminder(payload);
           }
         }),
+        onCloseRequestedFlush(() =>
+          useEditorStore.getState().flushAllPendingSaves()
+        ),
       ]);
 
       if (disposed) {
@@ -104,8 +108,21 @@ export function AppShell({
 
     void boot();
 
+    const handleVisibilityOrUnload = () => {
+      if (document.visibilityState === "hidden") {
+        void useEditorStore.getState().flushAllPendingSaves();
+      }
+    };
+    const handleBeforeUnload = () => {
+      void useEditorStore.getState().flushAllPendingSaves();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityOrUnload);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", handleVisibilityOrUnload);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
       for (const unlisten of unlisteners) {
         unlisten();
       }
@@ -152,49 +169,16 @@ export function AppShell({
   const renderDefaultTab = (tab: WorkspaceTab) => {
     if (tab.kind === "note" || tab.kind === "today") {
       const doc = activeSession?.document;
-      return (
-        <div className="mx-auto flex h-full w-full max-w-3xl flex-col gap-3 px-6 py-6">
-          <div className="flex items-center justify-between gap-2">
-            <h1
-              className="text-2xl font-semibold tracking-tight"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {doc?.icon ? `${doc.icon} ` : ""}
-              {doc?.title ?? tab.title}
-            </h1>
-            <span
-              className="tabular-nums text-xs"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {activeSession?.isSaving
-                ? copy.status.saving
-                : activeSession?.isDirty
-                  ? copy.status.dirty
-                  : copy.status.saved}
-            </span>
-          </div>
-
-          {doc ? (
-            <textarea
-              aria-label={doc.title}
-              value={activeSession?.pendingBodyMarkdown ?? doc.bodyMarkdown}
-              onChange={(e) =>
-                scheduleSaveNote(doc.relPath, { bodyMarkdown: e.target.value })
-              }
-              className="nyatat-scroll min-h-[360px] flex-1 resize-none rounded-lg border p-4 font-mono text-sm leading-relaxed"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
-            />
-          ) : (
+      if (!doc) {
+        return (
+          <div className="mx-auto flex w-full max-w-[700px] px-6 py-6">
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
               {copy.sidePeek.loading}
             </p>
-          )}
-        </div>
-      );
+          </div>
+        );
+      }
+      return <TiptapEditor relPath={doc.relPath} />;
     }
 
     return (

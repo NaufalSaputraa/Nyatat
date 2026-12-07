@@ -84,6 +84,7 @@ interface WorkspaceState {
   cycleTheme: () => Promise<void>;
   setLanguage: (lang: LanguageCode) => void;
   createAndOpenNote: (folderRelPath: string, title: string, templateRelPath?: string | null) => Promise<NoteDocument>;
+  handleNoteRenamed: (oldRelPath: string, newRelPath: string, newTitle?: string) => void;
   reset: () => void;
 }
 
@@ -636,6 +637,46 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         true
       );
       return doc;
+    },
+
+    handleNoteRenamed: (oldRelPath, newRelPath, newTitle) => {
+      const resolvedTitle = newTitle?.trim() || deriveNoteTitle(newRelPath);
+      const oldTabId = `note:${oldRelPath}`;
+      const newTabId = `note:${newRelPath}`;
+      set((state) => {
+        const nextTabs = state.tabs.map((tab) => {
+          if (tab.relPath !== oldRelPath) {
+            return tab;
+          }
+          return {
+            ...tab,
+            id: tab.kind === "note" ? newTabId : tab.id,
+            relPath: newRelPath,
+            title: resolvedTitle,
+          };
+        });
+        const nextActiveTabId =
+          state.activeTabId === oldTabId ? newTabId : state.activeTabId;
+        const nextHistory = state.history.map((entry) =>
+          entry.relPath === oldRelPath
+            ? { ...entry, relPath: newRelPath, title: resolvedTitle }
+            : entry
+        );
+        const nextPinned = state.pinnedPaths.map((p) =>
+          p === oldRelPath ? newRelPath : p
+        );
+        return {
+          tabs: nextTabs,
+          activeTabId: nextActiveTabId,
+          history: nextHistory,
+          pinnedPaths: nextPinned,
+          sidePeekRelPath:
+            state.sidePeekRelPath === oldRelPath
+              ? newRelPath
+              : state.sidePeekRelPath,
+        };
+      });
+      void get().refreshTree().catch(() => undefined);
     },
 
     reset: () => {

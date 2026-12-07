@@ -1,0 +1,291 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import * as tauri from "../../../lib/tauri";
+import { useEditorStore } from "../../../stores/editorStore";
+import { useWorkspaceStore } from "../../../stores/workspaceStore";
+import type { NoteDocument } from "../../../types/ipc";
+import { PageHeader } from "../PageHeader";
+import { PropertiesPanel } from "../PropertiesPanel";
+import { SlashMenu, buildSlashCommands, filterSlashCommands } from "../SlashMenu";
+import { TiptapEditor } from "../TiptapEditor";
+import { en } from "../../../i18n/en";
+
+vi.mock("../../../lib/tauri", async () => {
+  const actual = await vi.importActual<typeof import("../../../lib/tauri")>(
+    "../../../lib/tauri"
+  );
+  return {
+    ...actual,
+    renameNote: vi.fn(),
+    saveNote: vi.fn(),
+    updateNoteProperties: vi.fn(),
+    saveAsset: vi.fn(),
+    readNote: vi.fn(),
+    getWorkspaceTree: vi.fn().mockResolvedValue([]),
+  };
+});
+
+function makeDoc(overrides: Partial<NoteDocument> = {}): NoteDocument {
+  return {
+    id: "note-1",
+    relPath: "Projects/Alpha.md",
+    title: "Alpha",
+    icon: null,
+    hasFrontmatter: true,
+    frontmatter: {
+      status: "To Do",
+      priority: "high",
+      tags: ["core"],
+    },
+    bodyMarkdown: "Hello Alpha world\n\nAlpha again",
+    rawContent: "---\nstatus: To Do\n---\nHello Alpha world\n\nAlpha again",
+    contentHash: "H1",
+    updatedAt: "2026-12-07T00:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu, TiptapEditor", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useEditorStore.getState().reset();
+    useWorkspaceStore.getState().reset();
+    useWorkspaceStore.setState({ language: "en" });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("PageHeader calls renameNote only on blur or Enter, never per keystroke", async () => {
+    vi.useFakeTimers();
+    const doc = makeDoc();
+    useEditorStore.getState().setActiveDocument(doc);
+
+    vi.mocked(tauri.renameNote).mockResolvedValueOnce({
+      newRelPath: "Projects/Beta.md",
+      updatedLinks: 0,
+    });
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeDoc({ relPath: "Projects/Beta.md", title: "Beta", contentHash: "H2" })
+    );
+
+    render(<PageHeader relPath={doc.relPath} title={doc.title} icon={doc.icon} />);
+
+    const titleInput = screen.getByRole("textbox", { name: /untitled/i });
+    fireEvent.change(titleInput, { target: { value: "B" } });
+    fireEvent.change(titleInput, { target: { value: "Be" } });
+    fireEvent.change(titleInput, { target: { value: "Beta" } });
+
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(tauri.renameNote).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(titleInput, { key: "Enter" });
+    await vi.runAllTicks();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(tauri.renameNote).toHaveBeenCalledTimes(1);
+    expect(tauri.renameNote).toHaveBeenCalledWith(
+      "Projects/Alpha.md",
+      "Projects/Beta.md"
+    );
+  });
+
+  it("PageHeader updates emoji icon via editorStore.updateProperties", async () => {
+    const doc = makeDoc();
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.updateNoteProperties).mockResolvedValueOnce({
+      contentHash: "H2",
+      updatedAt: "2026-12-07T00:01:00Z",
+      id: "note-1",
+    });
+
+    render(<PageHeader relPath={doc.relPath} title={doc.title} icon={doc.icon} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /choose page icon/i }));
+    fireEvent.click(screen.getByRole("button", { name: "🚀" }));
+
+    await waitFor(() =>
+      expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
+        "Projects/Alpha.md",
+        { icon: "🚀" },
+        "H1"
+      )
+    );
+  });
+
+  it("PropertiesPanel expands and updates status, priority, tags, and custom fields", async () => {
+    const doc = makeDoc();
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.updateNoteProperties).mockResolvedValue({
+      contentHash: "H2",
+      updatedAt: "2026-12-07T00:01:00Z",
+      id: "note-1",
+    });
+
+    render(
+      <PropertiesPanel relPath={doc.relPath} frontmatter={doc.frontmatter} />
+    );
+
+    expect(screen.getByText("To Do")).toBeInTheDocument();
+    expect(screen.getByText("high")).toBeInTheDocument();
+    expect(screen.getByText("#core")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /expand properties/i })
+    );
+
+    fireEvent.change(screen.getByLabelText("Status"), {
+      target: { value: "In Progress" },
+    });
+
+    await waitFor(() =>
+      expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
+        "Projects/Alpha.md",
+        { status: "In Progress" },
+        "H1"
+      )
+    );
+
+    const tagInput = screen.getByPlaceholderText(/add tag/i);
+    fireEvent.change(tagInput, { target: { value: "urgent" } });
+    fireEvent.keyDown(tagInput, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
+        "Projects/Alpha.md",
+        { tags: ["core", "urgent"] },
+        "H2"
+      )
+    );
+  });
+
+  it("TiptapEditor supports Doc/Raw toggle, Find & Replace in both modes, and Raw smart paste", async () => {
+    const doc = makeDoc();
+    useEditorStore.getState().setActiveDocument(doc);
+
+    render(<TiptapEditor relPath={doc.relPath} />);
+    const editorRoot = screen.getByTestId("nyatat-editor");
+
+    // Open Find & Replace in Doc mode via Ctrl+H
+    fireEvent.keyDown(editorRoot, { key: "h", ctrlKey: true });
+    const findInput = screen.getByPlaceholderText(/find in note/i);
+    fireEvent.change(findInput, { target: { value: "Alpha" } });
+
+    await waitFor(() => {
+      expect(screen.getByText("1/2")).toBeInTheDocument();
+    });
+
+    // Replace all in Doc mode
+    const replaceInput = screen.getByPlaceholderText(/replace with/i);
+    fireEvent.change(replaceInput, { target: { value: "Gamma" } });
+    fireEvent.click(screen.getByRole("button", { name: /replace all/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("0/0")).toBeInTheDocument();
+      const pending =
+        useEditorStore.getState().documentsByPath[doc.relPath]
+          ?.pendingBodyMarkdown ?? "";
+      expect(pending).toContain("Hello Gamma world");
+      expect(pending).toContain("Gamma again");
+    });
+
+    // Toggle to Raw mode via Ctrl+E
+    fireEvent.keyDown(editorRoot, { key: "e", ctrlKey: true });
+    const rawTextarea = screen.getByLabelText(
+      /raw markdown editor/i
+    ) as HTMLTextAreaElement;
+    expect(rawTextarea.value).toContain("Hello Gamma world");
+
+    // Find in Raw mode
+    fireEvent.change(findInput, { target: { value: "Gamma" } });
+    await waitFor(() => {
+      expect(screen.getByText("1/2")).toBeInTheDocument();
+    });
+
+    // URL-on-Selection Smart Paste in Raw mode
+    fireEvent.change(rawTextarea, { target: { value: "Check docs now" } });
+    await waitFor(() => {
+      expect(rawTextarea.value).toBe("Check docs now");
+    });
+    rawTextarea.setSelectionRange(6, 10);
+    fireEvent.paste(rawTextarea, {
+      clipboardData: {
+        getData: (type: string) =>
+          type === "text/plain" ? "https://example.com" : "",
+      },
+    });
+
+    await waitFor(() => {
+      expect(rawTextarea.value).toBe(
+        "Check [docs](https://example.com) now"
+      );
+    });
+  });
+
+  it("TiptapEditor handles image paste via saveAsset and SlashMenu filtering", async () => {
+    const doc = makeDoc({ bodyMarkdown: "" });
+    useEditorStore.getState().setActiveDocument(doc);
+    vi.mocked(tauri.saveAsset).mockResolvedValueOnce({
+      relPath: "../assets/pasted123.png",
+      assetUrl: "http://nyatat-asset.localhost/pasted123.png",
+    });
+
+    const { container } = render(<TiptapEditor relPath={doc.relPath} />);
+    const proseMirror = container.querySelector(".ProseMirror") as HTMLElement;
+    expect(proseMirror).not.toBeNull();
+
+    const fakeFile = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", {
+      type: "image/png",
+    });
+    Object.defineProperty(fakeFile, "arrayBuffer", {
+      value: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    });
+
+    await act(async () => {
+      fireEvent.paste(proseMirror, {
+        clipboardData: {
+          files: [fakeFile],
+          getData: () => "",
+        },
+      });
+    });
+
+    await waitFor(() => {
+      expect(tauri.saveAsset).toHaveBeenCalledTimes(1);
+      const img = container.querySelector("img");
+      expect(img).not.toBeNull();
+      expect(img?.getAttribute("src")).toMatch(/nyatat-asset/);
+      const pending =
+        useEditorStore.getState().documentsByPath[doc.relPath]
+          ?.pendingBodyMarkdown ?? "";
+      expect(pending).toContain("![shot.png](../assets/pasted123.png)");
+      expect(pending).not.toContain("nyatat-asset");
+    });
+  });
+
+  it("SlashMenu filters block commands and executes selected item", () => {
+    const allItems = buildSlashCommands(en);
+    const filtered = filterSlashCommands(allItems, "details");
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].id).toBe("details");
+
+    const onSelect = vi.fn();
+    render(
+      <SlashMenu
+        isOpen
+        items={filtered}
+        selectedIndex={0}
+        position={{ top: 100, left: 40 }}
+        emptyLabel={en.editor.slashEmpty}
+        onHoverIndex={vi.fn()}
+        onSelect={onSelect}
+      />
+    );
+
+    const option = screen.getByRole("option", { name: /toggle details/i });
+    fireEvent.mouseDown(option);
+    expect(onSelect).toHaveBeenCalledWith(filtered[0]);
+  });
+});

@@ -1,0 +1,192 @@
+import { describe, expect, it } from "vitest";
+import { Editor } from "@tiptap/react";
+import {
+  applyUrlSmartPaste,
+  createNyatatExtensions,
+  parseMarkdownToDoc,
+  resolveNyatatImageSrc,
+  sanitizeHtml,
+  serializeDocToMarkdown,
+} from "../markdown";
+
+describe("markdown round-trip, NyatatImage, smart paste, and HTML sanitization", () => {
+  it("test_markdown_roundtrip_idempotency", () => {
+    const inputMarkdown = [
+      "# Project Overview",
+      "",
+      "## Details and Checklist",
+      "",
+      "<details>",
+      "<summary>Architecture Notes</summary>",
+      "",
+      "Local-first Markdown storage with **SQLite** FTS5.",
+      "",
+      "</details>",
+      "",
+      "- [ ] Draft specification",
+      "- [x] Implement parser",
+      "",
+      "| Feature | Status |",
+      "| --- | --- |",
+      "| Search | Ready |",
+      "| Editor | In Progress |",
+      "",
+      "```ts",
+      "const greet = (name: string) => `Hello ${name}`;",
+      "```",
+    ].join("\n");
+
+    const parsedFirst = parseMarkdownToDoc(inputMarkdown);
+    const serializedFirst = serializeDocToMarkdown(parsedFirst);
+
+    const parsedSecond = parseMarkdownToDoc(serializedFirst);
+    const serializedSecond = serializeDocToMarkdown(parsedSecond);
+
+    expect(serializedSecond).toBe(serializedFirst);
+    expect(serializedFirst).toContain("# Project Overview");
+    expect(serializedFirst).toContain("## Details and Checklist");
+    expect(serializedFirst).toContain("<details>");
+    expect(serializedFirst).toContain("<summary>Architecture Notes</summary>");
+    expect(serializedFirst).toContain("- [ ] Draft specification");
+    expect(serializedFirst).toContain("- [x] Implement parser");
+    expect(serializedFirst).toContain("| Feature");
+    expect(serializedFirst).toContain("```ts");
+
+    // Also verify Editor + TrailingNode round-trip idempotency
+    const ed1 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: inputMarkdown,
+      contentType: "markdown",
+    });
+    const ed1Out = ed1.getMarkdown();
+    ed1.destroy();
+
+    const ed2 = new Editor({
+      extensions: createNyatatExtensions(),
+      content: ed1Out,
+      contentType: "markdown",
+    });
+    const ed2Out = ed2.getMarkdown();
+    ed2.destroy();
+    expect(ed2Out).toBe(ed1Out);
+  });
+
+  it("test_nyatat_image_keeps_portable_markdown_src", () => {
+    expect(resolveNyatatImageSrc("../assets/abc.png", "windows")).toBe(
+      "http://nyatat-asset.localhost/abc.png"
+    );
+    expect(resolveNyatatImageSrc("../assets/abc.png", "unix")).toBe(
+      "nyatat-asset://localhost/abc.png"
+    );
+
+    const docWithImage = {
+      type: "doc",
+      content: [
+        {
+          type: "image",
+          attrs: {
+            markdownSrc: "../assets/abc.png",
+            alt: "Diagram",
+          },
+        },
+      ],
+    };
+
+    const markdown = serializeDocToMarkdown(docWithImage);
+    expect(markdown).toBe("![Diagram](../assets/abc.png)");
+    expect(markdown).not.toContain("nyatat-asset.localhost");
+    expect(markdown).not.toContain("nyatat-asset://");
+
+    const editor = new Editor({
+      extensions: createNyatatExtensions(),
+      content: docWithImage,
+    });
+
+    try {
+      const img = editor.view.dom.querySelector("img");
+      expect(img).not.toBeNull();
+      const renderedSrc = img?.getAttribute("src") ?? "";
+      expect(
+        renderedSrc === "http://nyatat-asset.localhost/abc.png" ||
+          renderedSrc === "nyatat-asset://localhost/abc.png"
+      ).toBe(true);
+      expect(editor.getMarkdown()).toBe("![Diagram](../assets/abc.png)");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  it("test_url_smart_paste_wraps_selected_text", () => {
+    expect(applyUrlSmartPaste("docs", "https://example.com")).toBe(
+      "[docs](https://example.com)"
+    );
+    expect(applyUrlSmartPaste("email", "mailto:hi@example.com")).toBe(
+      "[email](mailto:hi@example.com)"
+    );
+    expect(applyUrlSmartPaste("docs", "  http://example.com/guide  ")).toBe(
+      "[docs](http://example.com/guide)"
+    );
+
+    // Rejects unsafe schemes, empty selection, and plain text
+    expect(applyUrlSmartPaste("docs", "javascript:alert(1)")).toBeNull();
+    expect(applyUrlSmartPaste("docs", "JAVASCRIPT:alert(1)")).toBeNull();
+    expect(applyUrlSmartPaste("docs", "file:///C:/Windows/System32")).toBeNull();
+    expect(applyUrlSmartPaste("docs", "data:text/html,<script>1</script>")).toBeNull();
+    expect(applyUrlSmartPaste("", "https://example.com")).toBeNull();
+    expect(applyUrlSmartPaste("   ", "https://example.com")).toBeNull();
+    expect(applyUrlSmartPaste("docs", "plain text not a url")).toBeNull();
+  });
+
+  it("sanitizes dangerous raw HTML while preserving details and summary", () => {
+    const dirtyHtml = [
+      '<details onclick="alert(1)">',
+      "<summary>Safe Toggle</summary>",
+      "<p>Visible paragraph</p>",
+      '<script>window.pwned = true;</script>',
+      '<iframe src="https://evil.example/embed"></iframe>',
+      '<img src="../assets/pic.png" onerror="alert(2)" />',
+      '<a href="javascript:alert(3)" onmouseover="alert(4)">Click</a>',
+      "</details>",
+    ].join("");
+
+    const cleaned = sanitizeHtml(dirtyHtml);
+    expect(cleaned).toContain("<details>");
+    expect(cleaned).toContain("<summary>Safe Toggle</summary>");
+    expect(cleaned).toContain("<p>Visible paragraph</p>");
+    expect(cleaned).not.toMatch(/<script/i);
+    expect(cleaned).not.toMatch(/<iframe/i);
+    expect(cleaned).not.toMatch(/\sonerror=/i);
+    expect(cleaned).not.toMatch(/\sonclick=/i);
+    expect(cleaned).not.toMatch(/\sonmouseover=/i);
+    expect(cleaned).not.toMatch(/javascript:/i);
+
+    const parsedDoc = parseMarkdownToDoc(
+      [
+        '<script>alert("xss")</script>',
+        "",
+        '<details onclick="evil()">',
+        "<summary>Safe Toggle</summary>",
+        "",
+        "Safe body",
+        "",
+        "</details>",
+      ].join("\n")
+    );
+    const roundTripped = serializeDocToMarkdown(parsedDoc);
+    expect(roundTripped).not.toContain("<script");
+    expect(roundTripped).not.toContain("alert(");
+    expect(roundTripped).not.toContain("onclick");
+    expect(roundTripped).toContain("<details>");
+    expect(roundTripped).toContain("<summary>Safe Toggle</summary>");
+    expect(roundTripped).toContain("Safe body");
+
+    // Unsafe link schemes in Markdown are stripped while keeping visible text
+    const xssLinkDoc = parseMarkdownToDoc(
+      "[evil](javascript:alert(1)) and [safe](https://example.com)"
+    );
+    const xssLinkMd = serializeDocToMarkdown(xssLinkDoc);
+    expect(xssLinkMd).not.toContain("javascript:");
+    expect(xssLinkMd).toContain("evil");
+    expect(xssLinkMd).toContain("[safe](https://example.com)");
+  });
+});

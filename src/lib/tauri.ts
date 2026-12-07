@@ -280,3 +280,15 @@ export function onReminderDue(
 ): Promise<UnlistenFn> {
   return safeListen<ReminderDuePayload>("nyatat://reminder-due", handler);
 }
+
+export async function onCloseRequestedFlush(
+  flush: () => Promise<void>
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  return getCurrentWindow().onCloseRequested(async () => {
+    await flush();
+  });
+}

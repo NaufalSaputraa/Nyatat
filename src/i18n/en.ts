@@ -86,6 +86,67 @@ export const en = {
     title: "Something went wrong in this panel",
     retry: "Reload panel",
   },
+  editor: {
+    modeDoc: "Doc",
+    modeRaw: "Raw",
+    toggleModeHint: "Toggle Doc/Raw (Ctrl+E)",
+    findPlaceholder: "Find in note...",
+    replacePlaceholder: "Replace with...",
+    findPrev: "Previous match",
+    findNext: "Next match",
+    matchCase: "Match case",
+    replaceOne: "Replace",
+    replaceAll: "Replace all",
+    closeFind: "Close find bar",
+    noMatches: "0/0",
+    slashEmpty: "No matching blocks",
+    slashPlaceholder: "Type '/' for blocks...",
+    dragHandleLabel: "Block actions",
+    turnInto: "Turn into",
+    duplicateBlock: "Duplicate",
+    deleteBlock: "Delete",
+    blockParagraph: "Text",
+    blockHeading1: "Heading 1",
+    blockHeading2: "Heading 2",
+    blockHeading3: "Heading 3",
+    blockBulletList: "Bullet List",
+    blockOrderedList: "Ordered List",
+    blockTaskList: "Task List",
+    blockDetails: "Toggle Details",
+    blockCodeBlock: "Code Block",
+    blockTable: "Table",
+    blockBlockquote: "Quote",
+    blockDivider: "Divider",
+    untitled: "Untitled",
+    titlePlaceholder: "Untitled",
+    chooseIcon: "Choose page icon",
+    removeIcon: "Remove icon",
+    customEmojiPlaceholder: "Paste emoji...",
+    applyIcon: "Apply",
+    properties: "Properties",
+    expandProperties: "Expand properties",
+    collapseProperties: "Collapse properties",
+    noProperties: "No properties",
+    propStatus: "Status",
+    propPriority: "Priority",
+    propDueDate: "Due date",
+    propReminderAt: "Reminder",
+    propTags: "Tags",
+    addTagPlaceholder: "Add tag...",
+    addProperty: "Add property",
+    propKeyPlaceholder: "Property name",
+    propValuePlaceholder: "Value",
+    clearValue: "Clear",
+    priorityNone: "None",
+    priorityHigh: "High",
+    priorityMedium: "Medium",
+    priorityLow: "Low",
+    wordsLabel: "words",
+    minReadLabel: "min read",
+    reloadFromDisk: "Reload from disk",
+    findButton: "Find (Ctrl+F)",
+    rawTextareaLabel: "Raw Markdown editor",
+  },
 } as const;
 
 export interface Translations {
@@ -161,5 +222,66 @@ export interface Translations {
   errorBoundary: {
     title: string;
     retry: string;
+  };
+  editor: {
+    modeDoc: string;
+    modeRaw: string;
+    toggleModeHint: string;
+    findPlaceholder: string;
+    replacePlaceholder: string;
+    findPrev: string;
+    findNext: string;
+    matchCase: string;
+    replaceOne: string;
+    replaceAll: string;
+    closeFind: string;
+    noMatches: string;
+    slashEmpty: string;
+    slashPlaceholder: string;
+    dragHandleLabel: string;
+    turnInto: string;
+    duplicateBlock: string;
+    deleteBlock: string;
+    blockParagraph: string;
+    blockHeading1: string;
+    blockHeading2: string;
+    blockHeading3: string;
+    blockBulletList: string;
+    blockOrderedList: string;
+    blockTaskList: string;
+    blockDetails: string;
+    blockCodeBlock: string;
+    blockTable: string;
+    blockBlockquote: string;
+    blockDivider: string;
+    untitled: string;
+    titlePlaceholder: string;
+    chooseIcon: string;
+    removeIcon: string;
+    customEmojiPlaceholder: string;
+    applyIcon: string;
+    properties: string;
+    expandProperties: string;
+    collapseProperties: string;
+    noProperties: string;
+    propStatus: string;
+    propPriority: string;
+    propDueDate: string;
+    propReminderAt: string;
+    propTags: string;
+    addTagPlaceholder: string;
+    addProperty: string;
+    propKeyPlaceholder: string;
+    propValuePlaceholder: string;
+    clearValue: string;
+    priorityNone: string;
+    priorityHigh: string;
+    priorityMedium: string;
+    priorityLow: string;
+    wordsLabel: string;
+    minReadLabel: string;
+    reloadFromDisk: string;
+    findButton: string;
+    rawTextareaLabel: string;
   };
 }

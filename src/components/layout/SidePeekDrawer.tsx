@@ -4,6 +4,7 @@ import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { useEditorStore } from "../../stores/editorStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { TiptapEditor } from "../editor/TiptapEditor";
 
 interface SidePeekDrawerProps {
   renderContent?: (relPath: string) => ReactNode;
@@ -15,7 +16,6 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
   const session = useEditorStore((s) =>
     sidePeekRelPath ? s.documentsByPath[sidePeekRelPath] : undefined
   );
-  const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
 
   if (!sidePeekRelPath) {
     return null;
@@ -99,53 +99,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
             {copy.sidePeek.loading}
           </p>
         ) : (
-          <div className="flex h-full flex-col gap-3">
-            <h2
-              className="text-lg font-semibold tracking-tight"
-              style={{ color: "var(--text-primary)" }}
-            >
-              {doc.icon ? `${doc.icon} ` : ""}
-              {displayTitle}
-            </h2>
-
-            {Object.keys(doc.frontmatter).length > 0 && (
-              <div
-                className="flex flex-wrap gap-1.5 rounded-md border p-2.5 text-xs"
-                style={{
-                  borderColor: "var(--border-subtle)",
-                  backgroundColor: "var(--bg-sidebar)",
-                }}
-              >
-                {Object.entries(doc.frontmatter).map(([key, value]) => (
-                  <span
-                    key={key}
-                    className="tabular-nums inline-flex items-center gap-1 rounded px-1.5 py-0.5"
-                    style={{
-                      backgroundColor: "var(--bg-canvas)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    <strong style={{ color: "var(--text-primary)" }}>{key}:</strong>
-                    <span>{Array.isArray(value) ? value.join(", ") : String(value)}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <textarea
-              aria-label={displayTitle}
-              value={session.pendingBodyMarkdown ?? doc.bodyMarkdown}
-              onChange={(e) =>
-                scheduleSaveNote(doc.relPath, { bodyMarkdown: e.target.value })
-              }
-              className="nyatat-scroll min-h-[320px] flex-1 resize-none rounded-md border p-3 font-mono text-sm leading-relaxed"
-              style={{
-                borderColor: "var(--border-subtle)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
-            />
-          </div>
+          <TiptapEditor relPath={doc.relPath} compact />
         )}
       </div>
     </aside>

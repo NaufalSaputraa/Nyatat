@@ -49,6 +49,7 @@ vi.mock("../../../lib/tauri", async () => {
     getWorkspaceTree: vi.fn().mockResolvedValue([]),
     listAllTasks: vi.fn().mockResolvedValue([]),
     parseSmartInput: vi.fn(),
+    aiParseSmartInput: vi.fn(),
     smartCapture: vi.fn(),
     searchNotes: vi.fn(),
     saveNote: vi.fn(),
@@ -353,5 +354,149 @@ describe("Task 9: SmartInputModal, Global Shortcuts, and onCloseRequested Flush"
     // Main AppShell welcome UI remains mounted and unaffected
     expect(screen.getByRole("button", { name: /choose folder/i })).toBeInTheDocument();
     consoleSpy.mockRestore();
+  });
+
+  it("test_smart_input_tier2_ai_parse_multi_card_capture", async () => {
+    const singlePreview: SmartInputPreview = {
+      kind: "task",
+      title: "Buy groceries and email team",
+      dueDate: null,
+      reminderAt: null,
+      priority: null,
+      tags: [],
+      targetFolder: "Tasks",
+    };
+    const aiParsedItems: SmartInputPreview[] = [
+      {
+        kind: "task",
+        title: "Buy groceries",
+        dueDate: "2026-12-08",
+        reminderAt: null,
+        priority: "medium",
+        tags: ["errands"],
+        targetFolder: "Tasks",
+      },
+      {
+        kind: "reminder",
+        title: "Email team about release",
+        dueDate: "2026-12-08",
+        reminderAt: "2026-12-08T09:00:00Z",
+        priority: "high",
+        tags: ["work"],
+        targetFolder: "Inbox",
+      },
+    ];
+
+    vi.mocked(tauri.parseSmartInput).mockResolvedValue(singlePreview);
+    vi.mocked(tauri.aiParseSmartInput).mockResolvedValue(aiParsedItems);
+    vi.mocked(tauri.smartCapture).mockResolvedValue({
+      createdPaths: ["Inbox/Email team about release.md"],
+    });
+
+    const onClose = vi.fn();
+    render(<SmartInputModal isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, {
+      target: { value: "Buy groceries tomorrow and remind me to email team at 9am" },
+    });
+
+    await waitFor(() =>
+      expect(tauri.parseSmartInput).toHaveBeenCalled()
+    );
+
+    const aiParseBtn = screen.getByRole("button", { name: /ai parse/i });
+    fireEvent.click(aiParseBtn);
+
+    await waitFor(() =>
+      expect(tauri.aiParseSmartInput).toHaveBeenCalledWith(
+        "Buy groceries tomorrow and remind me to email team at 9am"
+      )
+    );
+
+    // Both parsed cards are rendered with checkboxes checked by default
+    const checkboxes = await screen.findAllByRole("checkbox");
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
+    expect(screen.getByText("Buy groceries")).toBeInTheDocument();
+    expect(screen.getByText("Email team about release")).toBeInTheDocument();
+
+    // Uncheck the first card; only the second card should be submitted
+    fireEvent.click(checkboxes[0]);
+    expect(checkboxes[0]).not.toBeChecked();
+    expect(checkboxes[1]).toBeChecked();
+
+    const submitButton = screen.getByRole("button", { name: /capture|save|create/i });
+    fireEvent.click(submitButton);
+
+    await waitFor(() =>
+      expect(tauri.smartCapture).toHaveBeenCalledWith([aiParsedItems[1]])
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("triggers Tier-2 AI Parse via Tab key, allows editing chips, and surfaces NETWORK_BLOCKED errors", async () => {
+    const aiParsedItems: SmartInputPreview[] = [
+      {
+        kind: "task",
+        title: "Write release notes",
+        dueDate: null,
+        reminderAt: null,
+        priority: "low",
+        tags: [],
+        targetFolder: "Tasks",
+      },
+    ];
+
+    vi.mocked(tauri.parseSmartInput).mockResolvedValue(aiParsedItems[0]);
+    vi.mocked(tauri.aiParseSmartInput)
+      .mockRejectedValueOnce({
+        code: "NETWORK_BLOCKED",
+        message: "Blocked non-loopback endpoint while Local-Only Lock is active",
+      })
+      .mockResolvedValueOnce(aiParsedItems);
+    vi.mocked(tauri.smartCapture).mockResolvedValue({
+      createdPaths: ["Inbox/Write release notes.md"],
+    });
+
+    const onClose = vi.fn();
+    render(<SmartInputModal isOpen={true} onClose={onClose} />);
+
+    const input = screen.getByRole("textbox", { name: /smart input/i });
+    fireEvent.change(input, { target: { value: "Write release notes" } });
+    await waitFor(() => expect(tauri.parseSmartInput).toHaveBeenCalled());
+
+    // Press Tab -> triggers aiParseSmartInput; first call returns NETWORK_BLOCKED
+    fireEvent.keyDown(input, { key: "Tab" });
+    await waitFor(() => expect(tauri.aiParseSmartInput).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("alert")).toHaveTextContent("NETWORK_BLOCKED");
+
+    // Press Tab again -> succeeds and opens Tier-2 card
+    fireEvent.keyDown(input, { key: "Tab" });
+    await waitFor(() => expect(tauri.aiParseSmartInput).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("Write release notes")).toBeInTheDocument();
+
+    // Edit kind -> note (also updates default folder to Inbox), and cycle priority low -> null
+    fireEvent.click(screen.getByRole("button", { name: /^note$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /priority: low/i }));
+
+    // Edit targetFolder via folder chip
+    fireEvent.click(screen.getByRole("button", { name: /folder: inbox/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Daily$/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: /capture selected/i }));
+
+    await waitFor(() =>
+      expect(tauri.smartCapture).toHaveBeenCalledWith([
+        {
+          ...aiParsedItems[0],
+          kind: "note",
+          priority: null,
+          targetFolder: "Daily",
+        },
+      ])
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });

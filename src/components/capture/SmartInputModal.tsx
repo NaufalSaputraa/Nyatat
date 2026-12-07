@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Bell,
   Calendar,
   CheckSquare,
@@ -17,7 +18,12 @@ import {
   fromLocalDatetimeInputValue,
   toLocalDatetimeInputValue,
 } from "../../lib/dateUtils";
-import { formatAppError, parseSmartInput, smartCapture } from "../../lib/tauri";
+import {
+  aiParseSmartInput,
+  formatAppError,
+  parseSmartInput,
+  smartCapture,
+} from "../../lib/tauri";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { Priority, SmartInputKind, SmartInputPreview } from "../../types/ipc";
@@ -28,8 +34,148 @@ export interface SmartInputModalProps {
   onCaptured?: (createdPaths: string[]) => void;
 }
 
+interface Tier2ItemState {
+  id: number;
+  checked: boolean;
+  folderOverridden: boolean;
+  editingFolder: boolean;
+  folderDraft: string;
+  preview: SmartInputPreview;
+}
+
 const PRIORITY_CYCLE: Array<Priority | null> = ["high", "medium", "low", null];
 const QUICK_FOLDERS = ["Tasks", "Inbox", "Daily"] as const;
+
+interface KindChipGroupProps {
+  activeKind: SmartInputKind;
+  onSelectKind: (kind: SmartInputKind) => void;
+  labels: {
+    groupLabel: string;
+    task: string;
+    reminder: string;
+    note: string;
+  };
+}
+
+function KindChipGroup({ activeKind, onSelectKind, labels }: KindChipGroupProps) {
+  const options = [
+    { kind: "task", label: labels.task, Icon: CheckSquare },
+    { kind: "reminder", label: labels.reminder, Icon: Bell },
+    { kind: "note", label: labels.note, Icon: FileText },
+  ] as const;
+
+  return (
+    <div
+      role="group"
+      aria-label={labels.groupLabel}
+      className="inline-flex items-center rounded-md border p-0.5"
+      style={{
+        borderColor: "var(--border-strong)",
+        backgroundColor: "var(--bg-card)",
+      }}
+    >
+      {options.map(({ kind, label, Icon }) => {
+        const active = activeKind === kind;
+        return (
+          <button
+            key={kind}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onSelectKind(kind)}
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={
+              active
+                ? {
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }
+                : {
+                    color: "var(--text-secondary)",
+                  }
+            }
+          >
+            <Icon className="h-3 w-3" aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface FolderEditorProps {
+  value: string;
+  label: string;
+  className?: string;
+  onChange: (next: string) => void;
+  onCommit: (next: string) => void;
+}
+
+function FolderEditor({
+  value,
+  label,
+  className = "",
+  onChange,
+  onCommit,
+}: FolderEditorProps) {
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-1.5 rounded-md border p-2 text-xs ${className}`}
+      style={{
+        borderColor: "var(--border-subtle)",
+        backgroundColor: "var(--bg-card)",
+      }}
+    >
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            onCommit(value);
+          }
+        }}
+        aria-label={label}
+        className="min-w-[120px] flex-1 rounded border px-2 py-0.5 text-xs"
+        style={{
+          borderColor: "var(--border-strong)",
+          backgroundColor: "var(--bg-canvas)",
+          color: "var(--text-primary)",
+        }}
+      />
+      {QUICK_FOLDERS.map((folder) => (
+        <button
+          key={folder}
+          type="button"
+          onClick={() => onCommit(folder)}
+          className="rounded border px-2 py-0.5 text-xs hover:bg-[var(--bg-hover)]"
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          {folder}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function applyKindChange(
+  prev: SmartInputPreview,
+  nextKind: SmartInputKind,
+  folderOverridden: boolean
+): SmartInputPreview {
+  const defaultFolder = nextKind === "note" ? "Inbox" : "Tasks";
+  return {
+    ...prev,
+    kind: nextKind,
+    targetFolder: folderOverridden ? prev.targetFolder : defaultFolder,
+  };
+}
+
+function cyclePriorityValue(current: Priority | null): Priority | null {
+  const currentIndex = PRIORITY_CYCLE.indexOf(current);
+  return PRIORITY_CYCLE[(currentIndex + 1) % PRIORITY_CYCLE.length];
+}
 
 export function SmartInputModal({
   isOpen,
@@ -41,9 +187,12 @@ export function SmartInputModal({
   const headingId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const parseSeqRef = useRef(0);
+  const nextTier2IdRef = useRef(1);
 
   const [text, setText] = useState("");
   const [preview, setPreview] = useState<SmartInputPreview | null>(null);
+  const [tier2Items, setTier2Items] = useState<Tier2ItemState[] | null>(null);
+  const [isAiParsing, setIsAiParsing] = useState(false);
   const [folderOverridden, setFolderOverridden] = useState(false);
   const [editingDate, setEditingDate] = useState(false);
   const [editingFolder, setEditingFolder] = useState(false);
@@ -57,6 +206,8 @@ export function SmartInputModal({
     parseSeqRef.current += 1;
     setText("");
     setPreview(null);
+    setTier2Items(null);
+    setIsAiParsing(false);
     setFolderOverridden(false);
     setEditingDate(false);
     setEditingFolder(false);
@@ -90,6 +241,7 @@ export function SmartInputModal({
   const handleTextChange = (nextText: string) => {
     setText(nextText);
     setError(null);
+    setTier2Items(null);
     const trimmed = nextText.trim();
     const seq = ++parseSeqRef.current;
 
@@ -111,26 +263,37 @@ export function SmartInputModal({
       });
   };
 
-  const handleSelectKind = (nextKind: SmartInputKind) => {
-    setPreview((prev) => {
-      if (!prev) return prev;
-      const defaultFolder = nextKind === "note" ? "Inbox" : "Tasks";
-      return {
-        ...prev,
-        kind: nextKind,
-        targetFolder: folderOverridden ? prev.targetFolder : defaultFolder,
-      };
-    });
-  };
+  const handleAiParse = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || isAiParsing || isSubmitting) return;
 
-  const handleCyclePriority = () => {
-    setPreview((prev) => {
-      if (!prev) return prev;
-      const currentIndex = PRIORITY_CYCLE.indexOf(prev.priority);
-      const nextPriority =
-        PRIORITY_CYCLE[(currentIndex + 1) % PRIORITY_CYCLE.length];
-      return { ...prev, priority: nextPriority };
-    });
+    const seq = ++parseSeqRef.current;
+    setIsAiParsing(true);
+    setError(null);
+    try {
+      const items = await aiParseSmartInput(trimmed);
+      if (parseSeqRef.current !== seq) return;
+      if (items.length === 0) {
+        setError(copy.smartInput.emptyAiResult);
+        setIsAiParsing(false);
+        return;
+      }
+      setTier2Items(
+        items.map((item) => ({
+          id: nextTier2IdRef.current++,
+          checked: true,
+          folderOverridden: false,
+          editingFolder: false,
+          folderDraft: item.targetFolder,
+          preview: item,
+        }))
+      );
+      setIsAiParsing(false);
+    } catch (err) {
+      if (parseSeqRef.current !== seq) return;
+      setError(formatAppError(err));
+      setIsAiParsing(false);
+    }
   };
 
   const handleRemoveTag = (tagToRemove: string) => {
@@ -163,23 +326,63 @@ export function SmartInputModal({
     setEditingFolder(false);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmitting) return;
-    const trimmed = text.trim();
-    if (!trimmed && !preview) return;
+  const updateTier2Item = (
+    itemId: number,
+    updater: (item: Tier2ItemState) => Tier2ItemState
+  ) => {
+    setTier2Items((prev) =>
+      prev ? prev.map((item) => (item.id === itemId ? updater(item) : item)) : prev
+    );
+  };
 
+  const commitTier2FolderDraft = (itemId: number, nextFolder: string) => {
+    const cleaned = nextFolder.trim().replace(/^@+/, "");
+    updateTier2Item(itemId, (item) => ({
+      ...item,
+      editingFolder: false,
+      folderOverridden: cleaned ? true : item.folderOverridden,
+      preview: cleaned
+        ? { ...item.preview, targetFolder: cleaned }
+        : item.preview,
+    }));
+  };
+
+  const captureItemsAndClose = async (itemsToCapture: SmartInputPreview[]) => {
     setIsSubmitting(true);
     setError(null);
     try {
-      const targetPreview = preview ?? (await parseSmartInput(trimmed));
-      const res = await smartCapture([targetPreview]);
+      const res = await smartCapture(itemsToCapture);
       await Promise.allSettled([
         useWorkspaceStore.getState().refreshTree(),
         useTaskStore.getState().loadAllTasks(),
       ]);
       onCaptured?.(res.createdPaths);
       onClose();
+    } catch (err) {
+      setError(formatAppError(err));
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting || isAiParsing) return;
+
+    if (tier2Items) {
+      const selected = tier2Items
+        .filter((item) => item.checked)
+        .map((item) => item.preview);
+      if (selected.length === 0) return;
+      await captureItemsAndClose(selected);
+      return;
+    }
+
+    const trimmed = text.trim();
+    if (!trimmed && !preview) return;
+
+    try {
+      const targetPreview = preview ?? (await parseSmartInput(trimmed));
+      await captureItemsAndClose([targetPreview]);
     } catch (err) {
       setError(formatAppError(err));
       setIsSubmitting(false);
@@ -200,14 +403,34 @@ export function SmartInputModal({
     return "var(--text-secondary)";
   };
 
-  const reminderTimeLabel = preview
-    ? formatReminderTime(preview.reminderAt)
-    : null;
-  const dateSummary = preview?.dueDate
-    ? reminderTimeLabel
-      ? `${preview.dueDate} · ${reminderTimeLabel}`
-      : preview.dueDate
-    : reminderTimeLabel ?? copy.smartInput.noDate;
+  const formatItemDateSummary = (itemPreview: SmartInputPreview): string => {
+    const reminderTimeLabel = formatReminderTime(itemPreview.reminderAt);
+    if (itemPreview.dueDate) {
+      return reminderTimeLabel
+        ? `${itemPreview.dueDate} · ${reminderTimeLabel}`
+        : itemPreview.dueDate;
+    }
+    return reminderTimeLabel ?? copy.smartInput.noDate;
+  };
+
+  const kindLabels = {
+    groupLabel: copy.smartInput.kindLabel,
+    task: copy.smartInput.kindTask,
+    reminder: copy.smartInput.kindReminder,
+    note: copy.smartInput.kindNote,
+  };
+
+  const dateSummary = preview
+    ? formatItemDateSummary(preview)
+    : copy.smartInput.noDate;
+
+  const checkedTier2Count = tier2Items
+    ? tier2Items.filter((item) => item.checked).length
+    : 0;
+
+  const canSubmit = tier2Items
+    ? checkedTier2Count > 0 && !isSubmitting && !isAiParsing
+    : Boolean(text.trim() || preview) && !isSubmitting && !isAiParsing;
 
   return (
     <div
@@ -264,20 +487,45 @@ export function SmartInputModal({
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-4">
-          <input
-            ref={inputRef}
-            type="text"
-            value={text}
-            onChange={(e) => handleTextChange(e.target.value)}
-            aria-label={copy.smartInput.inputLabel}
-            placeholder={copy.smartInput.inputPlaceholder}
-            className="w-full rounded-lg border px-3.5 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            style={{
-              borderColor: "var(--border-strong)",
-              backgroundColor: "var(--bg-canvas)",
-              color: "var(--text-primary)",
-            }}
-          />
+          <div className="flex items-center gap-2">
+            <input
+              ref={inputRef}
+              type="text"
+              value={text}
+              onChange={(e) => handleTextChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Tab" && !e.shiftKey && text.trim()) {
+                  e.preventDefault();
+                  void handleAiParse();
+                }
+              }}
+              aria-label={copy.smartInput.inputLabel}
+              placeholder={copy.smartInput.inputPlaceholder}
+              className="min-w-0 flex-1 rounded-lg border px-3.5 py-2.5 text-sm focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              style={{
+                borderColor: "var(--border-strong)",
+                backgroundColor: "var(--bg-canvas)",
+                color: "var(--text-primary)",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleAiParse()}
+              disabled={!text.trim() || isAiParsing || isSubmitting}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              style={{
+                borderColor: "var(--border-strong)",
+                backgroundColor: "var(--bg-card)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <span>
+                {isAiParsing
+                  ? copy.smartInput.aiParsing
+                  : copy.smartInput.aiParse}
+              </span>
+            </button>
+          </div>
 
           {error && (
             <p
@@ -292,7 +540,180 @@ export function SmartInputModal({
             </p>
           )}
 
-          {preview ? (
+          {tier2Items ? (
+            <div className="mt-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span
+                  className="font-medium"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {copy.smartInput.tier2Summary} ({checkedTier2Count}/
+                  {tier2Items.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTier2Items(null)}
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  <span>{copy.smartInput.backToQuickParse}</span>
+                </button>
+              </div>
+
+              <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
+                {tier2Items.map((item) => {
+                  const itemTags = item.preview.tags ?? [];
+                  return (
+                    <div
+                      key={item.id}
+                      className="space-y-2 rounded-lg border p-3"
+                      style={{
+                        borderColor: item.checked
+                          ? "var(--border-strong)"
+                          : "var(--border-subtle)",
+                        backgroundColor: "var(--bg-sidebar)",
+                        opacity: item.checked ? 1 : 0.65,
+                      }}
+                    >
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={item.checked}
+                          onChange={(e) =>
+                            updateTier2Item(item.id, (prevItem) => ({
+                              ...prevItem,
+                              checked: e.target.checked,
+                            }))
+                          }
+                          aria-label={`${copy.smartInput.includeItem}: ${
+                            item.preview.title || copy.editor.untitled
+                          }`}
+                          className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        />
+                        <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {item.preview.title || copy.editor.untitled}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                        <KindChipGroup
+                          activeKind={item.preview.kind}
+                          labels={kindLabels}
+                          onSelectKind={(nextKind) =>
+                            updateTier2Item(item.id, (prevItem) => ({
+                              ...prevItem,
+                              preview: applyKindChange(
+                                prevItem.preview,
+                                nextKind,
+                                prevItem.folderOverridden
+                              ),
+                            }))
+                          }
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTier2Item(item.id, (prevItem) => ({
+                              ...prevItem,
+                              preview: {
+                                ...prevItem.preview,
+                                priority: cyclePriorityValue(
+                                  prevItem.preview.priority
+                                ),
+                              },
+                            }))
+                          }
+                          aria-label={`${copy.smartInput.priorityLabel}: ${priorityLabel(
+                            item.preview.priority
+                          )}`}
+                          className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            backgroundColor: "var(--bg-card)",
+                            color: priorityColor(item.preview.priority),
+                          }}
+                        >
+                          <Flag className="h-3 w-3" aria-hidden="true" />
+                          <span>{priorityLabel(item.preview.priority)}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTier2Item(item.id, (prevItem) => ({
+                              ...prevItem,
+                              folderDraft: prevItem.preview.targetFolder,
+                              editingFolder: !prevItem.editingFolder,
+                            }))
+                          }
+                          aria-expanded={item.editingFolder}
+                          aria-label={`${copy.smartInput.folderLabel}: ${item.preview.targetFolder}`}
+                          className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            backgroundColor: "var(--bg-card)",
+                            color: "var(--text-primary)",
+                          }}
+                        >
+                          <Folder className="h-3 w-3" aria-hidden="true" />
+                          <span>@{item.preview.targetFolder}</span>
+                        </button>
+
+                        {(item.preview.dueDate || item.preview.reminderAt) && (
+                          <span
+                            className="tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
+                            style={{
+                              borderColor: "var(--border-subtle)",
+                              backgroundColor: "var(--bg-card)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            <Calendar className="h-3 w-3" aria-hidden="true" />
+                            <span>{formatItemDateSummary(item.preview)}</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {item.editingFolder && (
+                        <FolderEditor
+                          className="ml-6"
+                          value={item.folderDraft}
+                          label={copy.smartInput.folderLabel}
+                          onChange={(val) =>
+                            updateTier2Item(item.id, (prevItem) => ({
+                              ...prevItem,
+                              folderDraft: val,
+                            }))
+                          }
+                          onCommit={(val) => commitTier2FolderDraft(item.id, val)}
+                        />
+                      )}
+
+                      {itemTags.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                          {itemTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                              style={{
+                                borderColor: "var(--border-subtle)",
+                                backgroundColor: "var(--accent-soft)",
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : preview ? (
             <div
               className="mt-3 space-y-2.5 rounded-lg border p-3"
               style={{
@@ -307,60 +728,15 @@ export function SmartInputModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {/* Kind selector chips */}
-                <div
-                  role="group"
-                  aria-label={copy.smartInput.kindLabel}
-                  className="inline-flex items-center rounded-md border p-0.5"
-                  style={{
-                    borderColor: "var(--border-strong)",
-                    backgroundColor: "var(--bg-card)",
-                  }}
-                >
-                  {(
-                    [
-                      {
-                        kind: "task",
-                        label: copy.smartInput.kindTask,
-                        Icon: CheckSquare,
-                      },
-                      {
-                        kind: "reminder",
-                        label: copy.smartInput.kindReminder,
-                        Icon: Bell,
-                      },
-                      {
-                        kind: "note",
-                        label: copy.smartInput.kindNote,
-                        Icon: FileText,
-                      },
-                    ] as const
-                  ).map(({ kind, label, Icon }) => {
-                    const active = preview.kind === kind;
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => handleSelectKind(kind)}
-                        className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                        style={
-                          active
-                            ? {
-                                backgroundColor: "var(--accent)",
-                                color: "var(--accent-fg)",
-                              }
-                            : {
-                                color: "var(--text-secondary)",
-                              }
-                        }
-                      >
-                        <Icon className="h-3 w-3" aria-hidden="true" />
-                        <span>{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <KindChipGroup
+                  activeKind={preview.kind}
+                  labels={kindLabels}
+                  onSelectKind={(nextKind) =>
+                    setPreview((prev) =>
+                      prev ? applyKindChange(prev, nextKind, folderOverridden) : prev
+                    )
+                  }
+                />
 
                 {/* Date / Reminder chip */}
                 <button
@@ -385,7 +761,13 @@ export function SmartInputModal({
                 {/* Priority chip */}
                 <button
                   type="button"
-                  onClick={handleCyclePriority}
+                  onClick={() =>
+                    setPreview((prev) =>
+                      prev
+                        ? { ...prev, priority: cyclePriorityValue(prev.priority) }
+                        : prev
+                    )
+                  }
                   aria-label={`${copy.smartInput.priorityLabel}: ${priorityLabel(preview.priority)}`}
                   className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                   style={{
@@ -502,43 +884,12 @@ export function SmartInputModal({
               )}
 
               {editingFolder && (
-                <div
-                  className="flex flex-wrap items-center gap-1.5 rounded-md border p-2 text-xs"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-card)",
-                  }}
-                >
-                  <input
-                    type="text"
-                    value={folderDraft}
-                    onChange={(e) => setFolderDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        commitFolderDraft(folderDraft);
-                      }
-                    }}
-                    aria-label={copy.smartInput.folderLabel}
-                    className="min-w-[120px] flex-1 rounded border px-2 py-0.5 text-xs"
-                    style={{
-                      borderColor: "var(--border-strong)",
-                      backgroundColor: "var(--bg-canvas)",
-                      color: "var(--text-primary)",
-                    }}
-                  />
-                  {QUICK_FOLDERS.map((folder) => (
-                    <button
-                      key={folder}
-                      type="button"
-                      onClick={() => commitFolderDraft(folder)}
-                      className="rounded border px-2 py-0.5 text-xs hover:bg-[var(--bg-hover)]"
-                      style={{ borderColor: "var(--border-subtle)" }}
-                    >
-                      {folder}
-                    </button>
-                  ))}
-                </div>
+                <FolderEditor
+                  value={folderDraft}
+                  label={copy.smartInput.folderLabel}
+                  onChange={setFolderDraft}
+                  onCommit={commitFolderDraft}
+                />
               )}
 
               {/* Tags row */}
@@ -610,14 +961,18 @@ export function SmartInputModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || (!text.trim() && !preview)}
+              disabled={!canSubmit}
               className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               style={{
                 backgroundColor: "var(--accent)",
                 color: "var(--accent-fg)",
               }}
             >
-              {isSubmitting ? copy.smartInput.submitting : copy.smartInput.submit}
+              {isSubmitting
+                ? copy.smartInput.submitting
+                : tier2Items
+                  ? copy.smartInput.captureSelected
+                  : copy.smartInput.submit}
             </button>
           </div>
         </form>

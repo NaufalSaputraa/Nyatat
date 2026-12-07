@@ -48,6 +48,7 @@ export const en = {
     quickCapture: "Smart Input",
     searchLabel: "Search (Ctrl+K)",
     languageLabel: "Switch language",
+    aiSettings: "AI Settings",
     themeLight: "Theme: Light",
     themeDark: "Theme: Dark",
     themeSystem: "Theme: System",
@@ -229,6 +230,14 @@ export const en = {
     submitting: "Saving...",
     cancel: "Cancel",
     emptyHint: "Tip: Use !/!!/!!! for priority, #tag for tags, @Folder for target folder, and besok/tomorrow/jam 09:00 for dates.",
+    aiParse: "✨ AI Parse",
+    aiParsing: "Parsing with AI...",
+    aiParseHint: "Press Tab or click ✨ AI Parse to split complex text into multiple items.",
+    backToQuickParse: "Back to quick parse",
+    tier2Summary: "AI parsed items",
+    includeItem: "Include item",
+    emptyAiResult: "AI did not detect any items to capture.",
+    captureSelected: "Capture selected",
   },
   commandPalette: {
     title: "Search Notes",
@@ -257,6 +266,28 @@ export const en = {
       pre_ai: "Before AI",
       pre_delete: "Before delete",
     },
+  },
+  aiSettings: {
+    title: "AI Settings",
+    subtitle: "Configure your provider, endpoint, model, and privacy lock",
+    providerLabel: "Provider preset",
+    presetGemini: "Gemini",
+    presetOpenAi: "OpenAI-compatible",
+    presetOllama: "Ollama (Local)",
+    endpointLabel: "Endpoint URL",
+    endpointPlaceholder: "https://generativelanguage.googleapis.com",
+    modelLabel: "Model",
+    modelPlaceholder: "gemini-2.5-flash",
+    apiKeyLabel: "API Key",
+    apiKeyPlaceholder: "Enter API key (stored securely in OS keychain)",
+    apiKeySavedHint: "An API key is saved. Leave blank to keep the existing key.",
+    localOnlyLockLabel: "Local-Only Lock",
+    localOnlyLockHint:
+      "When enabled, non-loopback endpoints are blocked (NETWORK_BLOCKED) so notes never leave this device.",
+    save: "Save Settings",
+    saving: "Saving...",
+    savedMessage: "Settings saved.",
+    close: "Close",
   },
 } as const;
 
@@ -297,6 +328,7 @@ export interface Translations {
     quickCapture: string;
     searchLabel: string;
     languageLabel: string;
+    aiSettings: string;
     themeLight: string;
     themeDark: string;
     themeSystem: string;
@@ -477,6 +509,14 @@ export interface Translations {
     submitting: string;
     cancel: string;
     emptyHint: string;
+    aiParse: string;
+    aiParsing: string;
+    aiParseHint: string;
+    backToQuickParse: string;
+    tier2Summary: string;
+    includeItem: string;
+    emptyAiResult: string;
+    captureSelected: string;
   };
   commandPalette: {
     title: string;
@@ -505,5 +545,26 @@ export interface Translations {
       pre_ai: string;
       pre_delete: string;
     };
+  };
+  aiSettings: {
+    title: string;
+    subtitle: string;
+    providerLabel: string;
+    presetGemini: string;
+    presetOpenAi: string;
+    presetOllama: string;
+    endpointLabel: string;
+    endpointPlaceholder: string;
+    modelLabel: string;
+    modelPlaceholder: string;
+    apiKeyLabel: string;
+    apiKeyPlaceholder: string;
+    apiKeySavedHint: string;
+    localOnlyLockLabel: string;
+    localOnlyLockHint: string;
+    save: string;
+    saving: string;
+    savedMessage: string;
+    close: string;
   };
 }

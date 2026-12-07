@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AISettingsModal } from "./components/ai/AISettingsModal";
 import { SmartInputModal } from "./components/capture/SmartInputModal";
 import { AppShell } from "./components/layout/AppShell";
 import { ErrorBoundary } from "./components/layout/ErrorBoundary";
@@ -12,6 +13,7 @@ import { useWorkspaceStore } from "./stores/workspaceStore";
 export function App() {
   const [smartInputOpen, setSmartInputOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
 
   useEffect(() => {
     let disposed = false;
@@ -97,13 +99,30 @@ export function App() {
       <AppShell
         onOpenSmartInput={() => {
           setCommandPaletteOpen(false);
+          setAiSettingsOpen(false);
           setSmartInputOpen(true);
         }}
         onOpenCommandPalette={() => {
           setSmartInputOpen(false);
+          setAiSettingsOpen(false);
           setCommandPaletteOpen(true);
         }}
+        onOpenAiSettings={() => {
+          setSmartInputOpen(false);
+          setCommandPaletteOpen(false);
+          setAiSettingsOpen(true);
+        }}
       />
+      <ErrorBoundary
+        label="AI Settings"
+        overlay
+        onReset={() => setAiSettingsOpen(false)}
+      >
+        <AISettingsModal
+          isOpen={aiSettingsOpen}
+          onClose={() => setAiSettingsOpen(false)}
+        />
+      </ErrorBoundary>
       <ErrorBoundary
         label="Smart Input"
         overlay

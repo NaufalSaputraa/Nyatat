@@ -27,6 +27,7 @@ interface AppShellProps {
   renderSidePeek?: (relPath: string) => ReactNode;
   onOpenSmartInput?: () => void;
   onOpenCommandPalette?: () => void;
+  onOpenAiSettings?: () => void;
 }
 
 export function AppShell({
@@ -34,6 +35,7 @@ export function AppShell({
   renderSidePeek,
   onOpenSmartInput,
   onOpenCommandPalette,
+  onOpenAiSettings,
 }: AppShellProps) {
   const {
     workspaceInfo,
@@ -211,6 +213,7 @@ export function AppShell({
         <TopBar
           onOpenSmartInput={onOpenSmartInput}
           onOpenCommandPalette={onOpenCommandPalette}
+          onOpenAiSettings={onOpenAiSettings}
         />
 
         {dueReminder && (

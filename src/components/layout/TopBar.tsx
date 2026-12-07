@@ -9,6 +9,7 @@ import {
   Moon,
   PanelLeft,
   Search,
+  Settings,
   Sparkles,
   Sun,
   X,
@@ -21,6 +22,7 @@ import { useWorkspaceStore, type TabKind } from "../../stores/workspaceStore";
 interface TopBarProps {
   onOpenSmartInput?: () => void;
   onOpenCommandPalette?: () => void;
+  onOpenAiSettings?: () => void;
 }
 
 function TabIcon({ kind }: { kind: TabKind }) {
@@ -39,6 +41,7 @@ function TabIcon({ kind }: { kind: TabKind }) {
 export function TopBar({
   onOpenSmartInput,
   onOpenCommandPalette,
+  onOpenAiSettings,
 }: TopBarProps) {
   const {
     language,
@@ -257,6 +260,18 @@ export function TopBar({
         >
           <ThemeIcon className="h-4 w-4" aria-hidden="true" />
         </button>
+
+        {onOpenAiSettings && (
+          <button
+            type="button"
+            onClick={onOpenAiSettings}
+            aria-label={copy.topBar.aiSettings}
+            title={copy.topBar.aiSettings}
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
     </header>
   );

@@ -23,6 +23,7 @@ vi.mock("../../../lib/tauri", async () => {
     updateNoteProperties: vi.fn(),
     saveWorkspaceConfig: vi.fn(),
     openDailyNote: vi.fn(),
+    saveNote: vi.fn(),
     migrateIncompleteTasks: vi.fn(),
     listTemplates: vi.fn(),
     createNote: vi.fn(),
@@ -69,6 +70,11 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
     useEditorStore.getState().reset();
     useTaskStore.getState().reset();
     useWorkspaceStore.getState().reset();
+    vi.mocked(tauri.saveNote).mockResolvedValue({
+      contentHash: "SAVED-H",
+      updatedAt: "2026-12-07T08:05:00Z",
+      id: "note-1",
+    });
     useWorkspaceStore.setState({
       language: "en",
       workspaceInfo: {
@@ -458,5 +464,207 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
       expect(tauri.listTemplates).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Meeting Notes")).toBeInTheDocument();
     });
+  });
+
+  it("clears Kanban optimisticStatus after drop so Undo moves the card back to No Status", async () => {
+    const unassigned = makeTask({
+      pageId: "p-none",
+      relPath: "Tasks/Unassigned.md",
+      pageTitle: "Unassigned",
+      title: "Unassigned Note",
+      status: "",
+      contentHash: "HU1",
+    });
+
+    useWorkspaceStore.setState({
+      folderViews: {
+        Tasks: { view: "kanban", kanbanColumns: ["To Do", "In Progress", "Done"] },
+      },
+    });
+    vi.mocked(tauri.listFolderItems).mockResolvedValue([unassigned]);
+    let hashCounter = 2;
+    vi.mocked(tauri.updateNoteProperties).mockImplementation(async (relPath) => ({
+      contentHash: `HU${hashCounter++}`,
+      updatedAt: "2026-12-07T09:10:00Z",
+      id: relPath,
+    }));
+
+    render(
+      React.createElement(FolderViewContainer, {
+        folderRelPath: "Tasks",
+        title: "Tasks",
+      })
+    );
+
+    const noStatusCol = await screen.findByTestId("kanban-column-no-status");
+    const inProgressCol = screen.getByTestId("kanban-column-In Progress");
+    expect(noStatusCol).toHaveTextContent("Unassigned Note");
+
+    vi.spyOn(inProgressCol, "getBoundingClientRect").mockReturnValue({
+      left: 220,
+      top: 0,
+      right: 420,
+      bottom: 500,
+      width: 200,
+      height: 500,
+      x: 220,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(noStatusCol, "getBoundingClientRect").mockReturnValue({
+      left: 660,
+      top: 0,
+      right: 860,
+      bottom: 500,
+      width: 200,
+      height: 500,
+      x: 660,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const cardEl = noStatusCol.querySelector(
+      '[data-testid="kanban-card"]'
+    ) as HTMLElement;
+    vi.spyOn(cardEl, "getBoundingClientRect").mockReturnValue({
+      left: 670,
+      top: 40,
+      right: 850,
+      bottom: 120,
+      width: 180,
+      height: 80,
+      x: 670,
+      y: 40,
+      toJSON: () => ({}),
+    });
+
+    const makePointerEvt = (type: string, clientX: number, clientY: number) => {
+      const evt = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX,
+        clientY,
+      });
+      Object.defineProperty(evt, "isPrimary", { value: true });
+      Object.defineProperty(evt, "pointerId", { value: 1 });
+      return evt;
+    };
+
+    await act(async () => {
+      cardEl.dispatchEvent(makePointerEvt("pointerdown", 700, 60));
+    });
+    await act(async () => {
+      document.dispatchEvent(makePointerEvt("pointermove", 720, 60));
+    });
+    await act(async () => {
+      document.dispatchEvent(makePointerEvt("pointermove", 300, 60));
+    });
+    await act(async () => {
+      document.dispatchEvent(makePointerEvt("pointerup", 300, 60));
+    });
+
+    await waitFor(() => {
+      expect(inProgressCol).toHaveTextContent("Unassigned Note");
+      expect(noStatusCol).not.toHaveTextContent("Unassigned Note");
+    });
+
+    await act(async () => {
+      await useTaskStore.getState().undoLastAction();
+    });
+
+    await waitFor(() => {
+      expect(noStatusCol).toHaveTextContent("Unassigned Note");
+      expect(inProgressCol).not.toHaveTextContent("Unassigned Note");
+    });
+  });
+
+  it("J/K shortcuts scroll the virtualized All Tasks list to keep off-screen focused rows in view", () => {
+    const manyTasks = Array.from({ length: 30 }, (_, idx) =>
+      makeTask({
+        pageId: `p-${idx}`,
+        relPath: `Tasks/Task-${idx}.md`,
+        pageTitle: `Task ${idx}`,
+        title: `Virtual Task ${idx}`,
+        status: "To Do",
+        dueDate: null,
+        contentHash: `H-${idx}`,
+      })
+    );
+
+    useTaskStore.setState({ tasks: manyTasks });
+    render(React.createElement(VirtualAllTasksView));
+
+    const scrollContainer = screen.getByTestId("all-tasks-scroll");
+    const scrollToSpy = vi.fn();
+    Object.defineProperty(scrollContainer, "clientHeight", {
+      value: 600,
+      configurable: true,
+    });
+    Object.defineProperty(scrollContainer, "scrollHeight", {
+      value: 2000,
+      configurable: true,
+    });
+    Object.defineProperty(scrollContainer, "scrollTo", {
+      value: scrollToSpy,
+      configurable: true,
+    });
+
+    for (let i = 0; i < 15; i += 1) {
+      fireEvent.keyDown(window, { key: "j" });
+    }
+
+    expect(scrollToSpy).toHaveBeenCalled();
+    const lastDownCall = scrollToSpy.mock.calls.at(-1)?.[0] as
+      | { top?: number }
+      | undefined;
+    expect(typeof lastDownCall?.top).toBe("number");
+    expect(lastDownCall?.top ?? 0).toBeGreaterThan(0);
+
+    scrollToSpy.mockClear();
+    fireEvent.keyDown(window, { key: "k" });
+    expect(scrollToSpy).toHaveBeenCalled();
+  });
+
+  it("DailyNoteView flushes pending debounced editor save before calling migrateIncompleteTasks", async () => {
+    const doc = makeDailyDoc("2026-12-07");
+    const callOrder: string[] = [];
+
+    vi.mocked(tauri.openDailyNote).mockResolvedValue(doc);
+    vi.mocked(tauri.saveNote).mockImplementation(async () => {
+      callOrder.push("saveNote");
+      return {
+        contentHash: "DH2",
+        updatedAt: "2026-12-07T08:05:00Z",
+        id: doc.id,
+      };
+    });
+    vi.mocked(tauri.migrateIncompleteTasks).mockImplementation(async () => {
+      callOrder.push("migrateIncompleteTasks");
+      return { movedCount: 1 };
+    });
+
+    render(React.createElement(DailyNoteView, { date: "2026-12-07" }));
+
+    const migrateBtn = await screen.findByRole("button", {
+      name: /move incomplete tasks from yesterday/i,
+    });
+
+    act(() => {
+      useEditorStore.getState().scheduleSaveNote("Daily/2026-12-07.md", {
+        bodyMarkdown: "- [ ] Pending unsaved line",
+      });
+    });
+
+    fireEvent.click(migrateBtn);
+
+    await waitFor(() => {
+      expect(tauri.migrateIncompleteTasks).toHaveBeenCalledWith(
+        "2026-12-06",
+        "2026-12-07"
+      );
+    });
+
+    expect(callOrder).toEqual(["saveNote", "migrateIncompleteTasks"]);
   });
 });

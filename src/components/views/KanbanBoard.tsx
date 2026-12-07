@@ -368,7 +368,10 @@ export function KanbanBoard({
         );
       }
     } catch {
+      // Error is captured in taskStore.error; finally clears optimistic override.
+    } finally {
       setOptimisticStatus((prev) => {
+        if (!(itemKey in prev)) return prev;
         const copyMap = { ...prev };
         delete copyMap[itemKey];
         return copyMap;

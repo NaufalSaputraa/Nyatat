@@ -75,6 +75,7 @@ export function DailyNoteView({ date }: DailyNoteViewProps) {
     setError(null);
     setStatusMessage(null);
     try {
+      await useEditorStore.getState().flushPendingSave(expectedRelPath);
       const fromDate = getPreviousIsoDate(targetDate);
       const res = await migrateIncompleteTasks(fromDate, targetDate);
       const updatedDoc = await openDailyNote(targetDate);

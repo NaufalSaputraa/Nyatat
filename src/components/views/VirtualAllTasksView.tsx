@@ -226,14 +226,28 @@ export function VirtualAllTasksView({
       if (key === "j") {
         event.preventDefault();
         const nextIdx = Math.min(visibleTasks.length - 1, currentIdx + 1);
-        setFocusedKey(getTaskItemKey(visibleTasks[nextIdx]));
+        const nextKey = getTaskItemKey(visibleTasks[nextIdx]);
+        setFocusedKey(nextKey);
+        const flatIdx = flatRows.findIndex(
+          (row) => row.type === "task" && getTaskItemKey(row.item) === nextKey
+        );
+        if (flatIdx >= 0) {
+          virtualizer.scrollToIndex(flatIdx, { align: "auto" });
+        }
         return;
       }
 
       if (key === "k") {
         event.preventDefault();
         const prevIdx = Math.max(0, currentIdx - 1);
-        setFocusedKey(getTaskItemKey(visibleTasks[prevIdx]));
+        const prevKey = getTaskItemKey(visibleTasks[prevIdx]);
+        setFocusedKey(prevKey);
+        const flatIdx = flatRows.findIndex(
+          (row) => row.type === "task" && getTaskItemKey(row.item) === prevKey
+        );
+        if (flatIdx >= 0) {
+          virtualizer.scrollToIndex(flatIdx, { align: "auto" });
+        }
         return;
       }
 
@@ -265,7 +279,7 @@ export function VirtualAllTasksView({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [resolvedFocusedKey, visibleTasks]);
+  }, [flatRows, resolvedFocusedKey, virtualizer, visibleTasks]);
 
   const handleOpen = (relPath: string) => {
     if (onOpenSidePeek) {

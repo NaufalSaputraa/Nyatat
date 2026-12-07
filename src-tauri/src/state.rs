@@ -1,0 +1,397 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use nyatat_core::db::IndexDb;
+use nyatat_core::error::AppError;
+use nyatat_core::fs_ops::{atomic_write_lf, resolve_safe_path, sha256_hex};
+use nyatat_core::models::{FileTreeNode, NoteDocument, SaveNoteResult};
+use nyatat_core::parser::parse_note_content;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppConfig {
+    pub last_workspace: Option<String>,
+    pub minimize_to_tray: bool,
+    pub language: Option<String>,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            last_workspace: None,
+            minimize_to_tray: true,
+            language: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FolderViewConfig {
+    pub view: String,
+    pub kanban_columns: Vec<String>,
+}
+
+impl Default for FolderViewConfig {
+    fn default() -> Self {
+        Self {
+            view: "list".to_string(),
+            kanban_columns: vec![
+                "To Do".to_string(),
+                "In Progress".to_string(),
+                "Done".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WorkspaceConfig {
+    pub theme: String,
+    pub pinned_paths: Vec<String>,
+    pub last_opened_path: Option<String>,
+    pub folder_views: HashMap<String, FolderViewConfig>,
+    pub minimize_to_tray: bool,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            theme: "light".to_string(),
+            pinned_paths: Vec::new(),
+            last_opened_path: None,
+            folder_views: HashMap::new(),
+            minimize_to_tray: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppConfigResponse {
+    pub last_workspace: Option<String>,
+    pub minimize_to_tray: bool,
+    pub language: Option<String>,
+    pub workspace_config: Option<WorkspaceConfig>,
+}
+
+/// Active workspace runtime state shared across IPC commands, protocol handler, and reminder ticker.
+pub struct WorkspaceState {
+    pub root: PathBuf,
+    pub name: String,
+    pub db: Arc<IndexDb>,
+    pub config_path: PathBuf,
+    pub is_indexing: Arc<AtomicBool>,
+}
+
+impl WorkspaceState {
+    pub fn new(root: PathBuf, db: Arc<IndexDb>) -> Self {
+        let name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Nyatat")
+            .to_string();
+        let config_path = root.join(".nyatat").join("workspace.json");
+        Self {
+            root,
+            name,
+            db,
+            config_path,
+            is_indexing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+/// Application-wide managed state in Tauri.
+pub struct AppState {
+    pub workspace: Arc<RwLock<Option<Arc<WorkspaceState>>>>,
+    pub app_cache_root: PathBuf,
+    pub app_config_root: PathBuf,
+    pub minimize_to_tray: Arc<AtomicBool>,
+    pub indexing_generation: Arc<AtomicU64>,
+}
+
+impl AppState {
+    pub fn new(app_cache_root: PathBuf, app_config_root: PathBuf) -> Self {
+        let initial_cfg = read_app_config_file(&app_config_root.join("app.json"));
+        Self {
+            workspace: Arc::new(RwLock::new(None)),
+            app_cache_root,
+            app_config_root,
+            minimize_to_tray: Arc::new(AtomicBool::new(initial_cfg.minimize_to_tray)),
+            indexing_generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn active_workspace(&self) -> Result<Arc<WorkspaceState>, AppError> {
+        let guard = self
+            .workspace
+            .read()
+            .map_err(|_| AppError::IoError("Workspace state lock poisoned".to_string()))?;
+        guard
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| AppError::WorkspaceNotOpen("No workspace is currently open".to_string()))
+    }
+
+    pub fn active_workspace_opt(&self) -> Option<Arc<WorkspaceState>> {
+        self.workspace.read().ok().and_then(|g| g.as_ref().cloned())
+    }
+
+    pub fn app_config_path(&self) -> PathBuf {
+        self.app_config_root.join("app.json")
+    }
+
+    pub fn load_app_config(&self) -> AppConfig {
+        read_app_config_file(&self.app_config_path())
+    }
+
+    pub fn save_app_config(&self, cfg: &AppConfig) -> Result<(), AppError> {
+        let json = serde_json::to_string_pretty(cfg)
+            .map_err(|e| AppError::ParseError(format!("Failed to serialize app.json: {e}")))?;
+        atomic_write_lf(&self.app_config_path(), &format!("{json}\n"))?;
+        Ok(())
+    }
+}
+
+/// Executes blocking workspace/SQLite I/O off the Tokio async worker pool.
+pub async fn run_blocking<F, T>(f: F) -> Result<T, AppError>
+where
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| AppError::IoError(format!("Background task panicked: {e}")))?
+}
+
+/// Canonicalizes a workspace root directory and normalizes Windows verbatim prefixes (`\\?\`).
+pub fn canonical_workspace_root(path: &Path) -> Result<PathBuf, AppError> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(AppError::NotFound(format!(
+                "Workspace directory not found: {}",
+                path.display()
+            )));
+        }
+        Err(e) => return Err(AppError::IoError(e.to_string())),
+    };
+    if !meta.is_dir() {
+        return Err(AppError::InvalidPath(format!(
+            "Workspace path is not a directory: {}",
+            path.display()
+        )));
+    }
+
+    let canon = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    {
+        let s = canon.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{stripped}")));
+        }
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(stripped));
+        }
+    }
+    Ok(canon)
+}
+
+pub fn read_app_config_file(path: &Path) -> AppConfig {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn workspace_config_exists(ws: &WorkspaceState) -> bool {
+    resolve_safe_path(&ws.root, ".nyatat/workspace.json", true).is_ok()
+}
+
+pub fn load_workspace_config(ws: &WorkspaceState) -> WorkspaceConfig {
+    if !workspace_config_exists(ws) {
+        return WorkspaceConfig::default();
+    }
+    std::fs::read_to_string(&ws.config_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<WorkspaceConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_workspace_config_file(
+    ws: &WorkspaceState,
+    cfg: &WorkspaceConfig,
+) -> Result<(), AppError> {
+    let target = resolve_safe_path(&ws.root, ".nyatat/workspace.json", false)?;
+    let json = serde_json::to_string_pretty(cfg)
+        .map_err(|e| AppError::ParseError(format!("Failed to serialize workspace.json: {e}")))?;
+    atomic_write_lf(&target, &format!("{json}\n"))?;
+    Ok(())
+}
+
+pub fn workspace_db_path(app_cache_root: &Path, canon_root: &Path) -> PathBuf {
+    let hash = sha256_hex(&canon_root.to_string_lossy());
+    let hash16 = &hash[..16];
+    app_cache_root
+        .join("workspaces")
+        .join(hash16)
+        .join("index.db")
+}
+
+pub fn file_meta_ms_size(abs_path: &Path) -> Result<(i64, i64), AppError> {
+    let meta = std::fs::metadata(abs_path)?;
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let file_size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+    Ok((mtime_ms, file_size))
+}
+
+pub fn system_time_to_rfc3339(time: SystemTime) -> String {
+    let dt: DateTime<Utc> = time.into();
+    dt.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn now_utc_rfc3339() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn flatten_tree_files(nodes: &[FileTreeNode], out: &mut Vec<String>) {
+    for node in nodes {
+        if node.is_dir {
+            if let Some(children) = &node.children {
+                flatten_tree_files(children, out);
+            }
+        } else {
+            out.push(node.rel_path.clone());
+        }
+    }
+}
+
+/// Blocks note IPC commands from touching reserved directories (`.git`, `.nyatat`, `assets`, dotfiles).
+pub fn ensure_note_rel_path(rel_path: &str) -> Result<(), AppError> {
+    if rel_path.is_empty()
+        || rel_path.starts_with('/')
+        || rel_path.contains('\\')
+        || rel_path.contains('\0')
+    {
+        return Err(AppError::InvalidPath(format!(
+            "Invalid relative path: {rel_path}"
+        )));
+    }
+    for seg in rel_path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(AppError::InvalidPath(format!(
+                "Invalid path segment in: {rel_path}"
+            )));
+        }
+        if seg.starts_with('.') || seg.eq_ignore_ascii_case("assets") {
+            return Err(AppError::IgnoredPath(format!(
+                "Reserved path not accessible as a note: {rel_path}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Indexes already-written LF content into SQLite and returns `(page_id, updated_at)`.
+pub fn index_note_content(
+    ws: &WorkspaceState,
+    rel_path: &str,
+    abs_path: &Path,
+    normalized_content: &str,
+    content_hash: &str,
+    is_initial_scan: bool,
+) -> Result<(String, String), AppError> {
+    let (mtime_ms, file_size) = file_meta_ms_size(abs_path)?;
+    let parsed = parse_note_content(rel_path, normalized_content);
+    let page_id = ws.db.upsert_page(
+        rel_path,
+        mtime_ms,
+        file_size,
+        content_hash,
+        &parsed,
+        is_initial_scan,
+    )?;
+    let updated_at = extract_updated_at(&parsed.frontmatter, abs_path).unwrap_or_else(now_utc_rfc3339);
+    Ok((page_id, updated_at))
+}
+
+pub fn write_and_index_note(
+    ws: &WorkspaceState,
+    rel_path: &str,
+    abs_path: &Path,
+    content: &str,
+    is_initial_scan: bool,
+) -> Result<SaveNoteResult, AppError> {
+    let content_hash = atomic_write_lf(abs_path, content)?;
+    let (id, updated_at) =
+        index_note_content(ws, rel_path, abs_path, content, &content_hash, is_initial_scan)?;
+    Ok(SaveNoteResult {
+        content_hash,
+        updated_at,
+        id,
+    })
+}
+
+pub fn build_note_document(
+    rel_path: &str,
+    abs_path: &Path,
+    normalized_raw: String,
+) -> NoteDocument {
+    let content_hash = sha256_hex(&normalized_raw);
+    let parsed = parse_note_content(rel_path, &normalized_raw);
+    let id = parsed
+        .frontmatter
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| sha256_hex(rel_path));
+    let updated_at = extract_updated_at(&parsed.frontmatter, abs_path);
+
+    NoteDocument {
+        id,
+        rel_path: rel_path.to_string(),
+        title: parsed.title,
+        icon: parsed.icon,
+        has_frontmatter: parsed.has_frontmatter,
+        frontmatter: parsed.frontmatter,
+        body_markdown: parsed.body_markdown,
+        raw_content: normalized_raw,
+        content_hash,
+        updated_at,
+    }
+}
+
+fn extract_updated_at(
+    frontmatter: &serde_json::Map<String, serde_json::Value>,
+    abs_path: &Path,
+) -> Option<String> {
+    for key in ["updated_at", "updatedAt", "updated"] {
+        if let Some(s) = frontmatter
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(s.to_string());
+        }
+    }
+    std::fs::metadata(abs_path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .map(system_time_to_rfc3339)
+}

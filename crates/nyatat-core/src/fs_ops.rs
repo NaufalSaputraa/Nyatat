@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
+use ignore::gitignore::GitignoreBuilder;
 use ignore::WalkBuilder;
 use sha2::{Digest, Sha256};
 use ulid::Ulid;
@@ -67,12 +69,17 @@ pub(crate) fn ensure_within_root(canon_root: &Path, canon_target: &Path) -> Resu
     Ok(())
 }
 
-/// Resolves a relative POSIX path inside `root`, blocking traversal and symlink escapes.
-pub fn resolve_safe_path(
-    root: &Path,
-    rel_path: &str,
-    must_exist: bool,
-) -> Result<PathBuf, AppError> {
+pub(crate) fn canonicalize_root(root: &Path) -> Result<PathBuf, AppError> {
+    dunce::canonicalize(root).map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            AppError::NotFound(format!("Workspace root not found: {}", root.display()))
+        } else {
+            AppError::IoError(e.to_string())
+        }
+    })
+}
+
+pub(crate) fn validate_rel_path(rel_path: &str) -> Result<Vec<OsString>, AppError> {
     if rel_path.is_empty()
         || rel_path.starts_with('/')
         || rel_path.contains('\\')
@@ -110,14 +117,17 @@ pub fn resolve_safe_path(
             "Empty relative path: {rel_path}"
         )));
     }
+    Ok(clean_parts)
+}
 
-    let canon_root = dunce::canonicalize(root).map_err(|e| {
-        if e.kind() == ErrorKind::NotFound {
-            AppError::NotFound(format!("Workspace root not found: {}", root.display()))
-        } else {
-            AppError::IoError(e.to_string())
-        }
-    })?;
+/// Resolves a relative POSIX path inside `root`, blocking traversal and symlink escapes.
+pub fn resolve_safe_path(
+    root: &Path,
+    rel_path: &str,
+    must_exist: bool,
+) -> Result<PathBuf, AppError> {
+    let clean_parts = validate_rel_path(rel_path)?;
+    let canon_root = canonicalize_root(root)?;
 
     let mut candidate = canon_root.clone();
     for part in &clean_parts {
@@ -291,8 +301,7 @@ fn is_transient_windows_lock(err: &std::io::Error) -> bool {
     matches!(err.raw_os_error(), Some(5 | 32 | 33))
 }
 
-/// Atomically writes LF-normalized content without BOM to `target` and returns its SHA-256 hex digest.
-pub fn atomic_write_lf(target: &Path, content: &str) -> Result<String, AppError> {
+pub(crate) fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
     let parent = target.parent().ok_or_else(|| {
         AppError::InvalidPath(format!(
             "Target path has no parent directory: {}",
@@ -301,18 +310,15 @@ pub fn atomic_write_lf(target: &Path, content: &str) -> Result<String, AppError>
     })?;
     std::fs::create_dir_all(parent)?;
 
-    let normalized = normalize_lf_and_strip_bom(content.as_bytes())?;
-    let hash = sha256_hex(&normalized);
-
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
-    temp.write_all(normalized.as_bytes())?;
+    temp.write_all(bytes)?;
     temp.as_file().flush()?;
     temp.as_file().sync_all()?;
 
     let mut pending = temp;
     for (attempt, delay_ms) in RETRY_DELAYS_MS.iter().enumerate() {
         match pending.persist(target) {
-            Ok(_) => return Ok(hash),
+            Ok(_) => return Ok(()),
             Err(err) => {
                 let is_last = attempt + 1 == RETRY_DELAYS_MS.len();
                 if is_last || !is_transient_windows_lock(&err.error) {
@@ -324,6 +330,14 @@ pub fn atomic_write_lf(target: &Path, content: &str) -> Result<String, AppError>
         }
     }
 
+    Ok(())
+}
+
+/// Atomically writes LF-normalized content without BOM to `target` and returns its SHA-256 hex digest.
+pub fn atomic_write_lf(target: &Path, content: &str) -> Result<String, AppError> {
+    let normalized = normalize_lf_and_strip_bom(content.as_bytes())?;
+    let hash = sha256_hex(&normalized);
+    atomic_write_bytes(target, normalized.as_bytes())?;
     Ok(hash)
 }
 
@@ -473,15 +487,81 @@ impl TreeNodeBuilder {
     }
 }
 
+fn has_hidden_or_reserved_segment(parts: &[OsString], target_is_dir: bool) -> bool {
+    for (idx, part) in parts.iter().enumerate() {
+        let name = part.to_string_lossy();
+        if name.starts_with('.') {
+            return true;
+        }
+        let is_dir_segment = idx + 1 < parts.len() || target_is_dir;
+        if is_dir_segment && matches!(name.as_ref(), ".git" | ".nyatat" | "assets") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if `rel_path` is a dotfile, inside `.git`/`.nyatat`/`assets`, or ignored by `.nyatatignore`.
+pub fn is_ignored_path(root: &Path, rel_path: &str) -> Result<bool, AppError> {
+    let clean_parts = validate_rel_path(rel_path)?;
+    let canon_root = canonicalize_root(root)?;
+    let resolved = resolve_safe_path(&canon_root, rel_path, false)?;
+    let is_dir = rel_path.ends_with('/') || resolved.is_dir();
+
+    if has_hidden_or_reserved_segment(&clean_parts, is_dir) {
+        return Ok(true);
+    }
+
+    if let Ok(resolved_rel) = resolved.strip_prefix(&canon_root) {
+        let resolved_parts: Vec<OsString> = resolved_rel
+            .components()
+            .filter_map(|c| match c {
+                Component::Normal(s) => Some(s.to_os_string()),
+                _ => None,
+            })
+            .collect();
+        if has_hidden_or_reserved_segment(&resolved_parts, is_dir) {
+            return Ok(true);
+        }
+    }
+
+    let mut ignore_dirs = vec![canon_root.clone()];
+    let mut cur = canon_root.clone();
+    if let Ok(resolved_rel) = resolved.strip_prefix(&canon_root) {
+        let comps: Vec<_> = resolved_rel.components().collect();
+        for comp in comps.iter().take(comps.len().saturating_sub(1)) {
+            if let Component::Normal(seg) = comp {
+                cur.push(seg);
+                ignore_dirs.push(cur.clone());
+            }
+        }
+    }
+
+    let mut ignored = false;
+    for dir in ignore_dirs {
+        let ignore_file = dir.join(".nyatatignore");
+        if !ignore_file.is_file() {
+            continue;
+        }
+        let mut builder = GitignoreBuilder::new(&dir);
+        if let Some(err) = builder.add(&ignore_file) {
+            return Err(AppError::IoError(err.to_string()));
+        }
+        let gitignore = builder
+            .build()
+            .map_err(|e| AppError::IoError(e.to_string()))?;
+        match gitignore.matched_path_or_any_parents(&resolved, is_dir) {
+            ignore::Match::Ignore(_) => ignored = true,
+            ignore::Match::Whitelist(_) => ignored = false,
+            ignore::Match::None => {}
+        }
+    }
+    Ok(ignored)
+}
+
 /// Scans `root` into a sorted `FileTreeNode` tree, honoring `.nyatatignore` and hiding `.git`, `.nyatat`, `assets`, and dotfiles.
 pub fn scan_workspace_tree(root: &Path) -> Result<Vec<FileTreeNode>, AppError> {
-    let canon_root = dunce::canonicalize(root).map_err(|e| {
-        if e.kind() == ErrorKind::NotFound {
-            AppError::NotFound(format!("Workspace root not found: {}", root.display()))
-        } else {
-            AppError::IoError(e.to_string())
-        }
-    })?;
+    let canon_root = canonicalize_root(root)?;
 
     let mut builder = WalkBuilder::new(&canon_root);
     builder
@@ -807,6 +887,41 @@ mod tests {
         assert!(matches!(
             trash_path(&root.path().join("Missing.md")),
             Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn test_is_ignored_path_matches_nyatatignore_and_dotfiles() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join(".nyatatignore"), "Private/\n*.secret.md\n").unwrap();
+        fs::create_dir_all(dir.path().join("Private")).unwrap();
+        fs::create_dir_all(dir.path().join("Notes")).unwrap();
+        fs::create_dir_all(dir.path().join(".git")).unwrap();
+        fs::create_dir_all(dir.path().join(".nyatat")).unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+
+        fs::create_dir_all(dir.path().join("Notes/Sub")).unwrap();
+        fs::write(dir.path().join("Notes/Sub/.nyatatignore"), "LocalSecret.md\n").unwrap();
+
+        assert!(is_ignored_path(dir.path(), "Private/Secret.md").unwrap());
+        assert!(!is_ignored_path(dir.path(), "Notes/Public.md").unwrap());
+        assert!(is_ignored_path(dir.path(), "Notes/draft.secret.md").unwrap());
+        assert!(is_ignored_path(dir.path(), "Notes/Sub/LocalSecret.md").unwrap());
+        assert!(!is_ignored_path(dir.path(), "Notes/Sub/Visible.md").unwrap());
+        assert!(!is_ignored_path(dir.path(), "LocalSecret.md").unwrap());
+        assert!(is_ignored_path(dir.path(), ".git/config").unwrap());
+        assert!(is_ignored_path(dir.path(), ".nyatat/index.db").unwrap());
+        assert!(is_ignored_path(dir.path(), ".DS_Store").unwrap());
+        assert!(is_ignored_path(dir.path(), "Notes/.hidden.md").unwrap());
+        assert!(is_ignored_path(dir.path(), "assets/photo.png").unwrap());
+
+        assert!(matches!(
+            is_ignored_path(dir.path(), "../escape.md"),
+            Err(AppError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            is_ignored_path(dir.path(), ""),
+            Err(AppError::InvalidPath(_))
         ));
     }
 }

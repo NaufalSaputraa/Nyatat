@@ -289,7 +289,13 @@ pub fn run() {
             commands::tasks::update_note_properties,
             commands::tasks::parse_smart_input,
             commands::tasks::smart_capture,
+            commands::tasks::convert_to_task,
             commands::search::search_notes,
+            commands::search::get_backlinks,
+            commands::search::resolve_wikilink,
+            commands::snapshots::list_snapshots,
+            commands::snapshots::diff_snapshot,
+            commands::snapshots::restore_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyatat application");
@@ -321,11 +327,12 @@ mod tests {
                 seq
             ));
             let vault_dir = base.join("vault");
-            let db_path = base.join("cache").join("index.db");
+            let cache_dir = base.join("cache");
+            let db_path = cache_dir.join("index.db");
             std::fs::create_dir_all(vault_dir.join("assets")).unwrap();
             let (db, _) = IndexDb::open_or_recover(&db_path).unwrap();
             let canon = canonical_workspace_root(&vault_dir).unwrap();
-            let ws = Arc::new(WorkspaceState::new(canon, Arc::new(db)));
+            let ws = Arc::new(WorkspaceState::new(canon, Arc::new(db), &cache_dir));
             Self { base, ws }
         }
     }

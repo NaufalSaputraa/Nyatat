@@ -2,12 +2,15 @@ use chrono::Local;
 use nyatat_core::error::AppError;
 use nyatat_core::fs_ops::{read_note_raw, resolve_safe_path, sanitize_filename_stem, sha256_hex};
 use nyatat_core::models::{
-    Priority, SaveNoteResult, SmartInputKind, SmartInputPreview, TaskItem, ToggleTaskResult,
+    NoteDocument, Priority, SaveNoteResult, SmartInputKind, SmartInputPreview, TaskItem,
+    ToggleTaskResult,
 };
-use nyatat_core::parser::{apply_frontmatter_patch, flip_inline_task_line};
+use nyatat_core::parser::{apply_frontmatter_patch, flip_inline_task_line, parse_note_content};
 use serde::{Deserialize, Serialize};
 
-use crate::commands::notes::{mutate_note_properties_with_disk_check, resolve_unique_note_path};
+use crate::commands::notes::{
+    mutate_note_properties_with_disk_check, read_note_impl, rel_stem, resolve_unique_note_path,
+};
 use crate::commands::workspace::open_daily_note_impl;
 use crate::state::{
     ensure_note_rel_path, run_blocking, write_and_index_note, AppState, WorkspaceState,
@@ -17,6 +20,13 @@ use crate::state::{
 #[serde(rename_all = "camelCase")]
 pub struct SmartCaptureResult {
     pub created_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConvertToTaskResult {
+    pub task_note: NoteDocument,
+    pub updated_source_hash: String,
 }
 
 pub fn list_folder_items_impl(
@@ -205,6 +215,128 @@ pub fn smart_capture_impl(
     Ok(SmartCaptureResult { created_paths })
 }
 
+fn is_tag_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/')
+}
+
+fn strip_inline_tags(title: &str) -> String {
+    let mut parts = Vec::new();
+    for tok in title.split_whitespace() {
+        if let Some(after_hash) = tok.strip_prefix('#') {
+            let tag_len = after_hash
+                .char_indices()
+                .take_while(|(_, c)| is_tag_char(*c))
+                .last()
+                .map(|(idx, c)| idx + c.len_utf8())
+                .unwrap_or(0);
+            if tag_len > 0 {
+                let remainder = &after_hash[tag_len..];
+                if !remainder.is_empty() {
+                    parts.push(remainder);
+                }
+                continue;
+            }
+        }
+        parts.push(tok);
+    }
+    parts.join(" ")
+}
+
+pub fn convert_to_task_impl(
+    ws: &WorkspaceState,
+    source_rel_path: &str,
+    line_index: usize,
+    expected_hash: &str,
+) -> Result<ConvertToTaskResult, AppError> {
+    ensure_note_rel_path(source_rel_path)?;
+    let source_abs = resolve_safe_path(&ws.root, source_rel_path, true)?;
+    if source_abs.is_dir() {
+        return Err(AppError::InvalidPath(format!(
+            "Path is a directory, not a note: {source_rel_path}"
+        )));
+    }
+
+    let disk_raw = read_note_raw(&source_abs)?;
+    let disk_hash = sha256_hex(&disk_raw);
+    if disk_hash != expected_hash {
+        return Err(AppError::ConflictDetected {
+            message: format!("Note '{source_rel_path}' was modified externally"),
+            disk_hash,
+            disk_content: disk_raw,
+        });
+    }
+
+    let parsed = parse_note_content(source_rel_path, &disk_raw);
+    let inline_task = parsed
+        .tasks
+        .iter()
+        .find(|t| t.line_index == line_index)
+        .ok_or_else(|| {
+            AppError::InvalidLineTask(format!(
+                "Line {line_index} in '{source_rel_path}' is not an inline task"
+            ))
+        })?;
+
+    let cleaned_title = strip_inline_tags(&inline_task.title);
+    let display_title = if cleaned_title.is_empty() {
+        "Untitled".to_string()
+    } else {
+        cleaned_title
+    };
+
+    let (safe_stem, had_illegal) = sanitize_filename_stem(&display_title);
+    let (task_rel_path, task_abs_path, _) =
+        resolve_unique_note_path(&ws.root, "Tasks", &safe_stem)?;
+
+    let preview = SmartInputPreview {
+        kind: SmartInputKind::Task,
+        title: display_title.clone(),
+        due_date: inline_task.due_date.clone(),
+        reminder_at: inline_task.reminder_at.clone(),
+        priority: inline_task.priority,
+        tags: inline_task.tags.clone(),
+        target_folder: "Tasks".to_string(),
+    };
+    let include_title = had_illegal.then_some(display_title.as_str());
+    let task_content = build_capture_frontmatter(&preview, include_title, true)?;
+
+    // Write and index the new task note first so the source note's wikilink resolves immediately.
+    write_and_index_note(ws, &task_rel_path, &task_abs_path, &task_content, false)?;
+    let task_note = read_note_impl(ws, &task_rel_path)?;
+
+    let mut lines: Vec<String> = disk_raw.split('\n').map(str::to_string).collect();
+    let target_line = lines.get(line_index).ok_or_else(|| {
+        AppError::InvalidLineTask(format!(
+            "Line index {line_index} out of bounds ({} lines)",
+            lines.len()
+        ))
+    })?;
+    let indent_len = target_line.len() - target_line.trim_start().len();
+    let indent = &target_line[..indent_len];
+    let rest = &target_line[indent_len..];
+    let checkbox_prefix = if rest.starts_with("- [ ] ") {
+        "- [ ] "
+    } else if rest.starts_with("- [x] ") || rest.starts_with("- [X] ") {
+        "- [x] "
+    } else {
+        return Err(AppError::InvalidLineTask(format!(
+            "Line {line_index} does not start with '- [ ] ' or '- [x] '"
+        )));
+    };
+
+    let link_target = rel_stem(&task_rel_path);
+    lines[line_index] = format!("{indent}{checkbox_prefix}[[{link_target}]]");
+    let updated_source = lines.join("\n");
+
+    let saved_source =
+        write_and_index_note(ws, source_rel_path, &source_abs, &updated_source, false)?;
+
+    Ok(ConvertToTaskResult {
+        task_note,
+        updated_source_hash: saved_source.content_hash,
+    })
+}
+
 #[tauri::command]
 pub async fn list_folder_items(
     state: tauri::State<'_, AppState>,
@@ -261,6 +393,18 @@ pub async fn smart_capture(
     run_blocking(move || smart_capture_impl(&ws, &items)).await
 }
 
+#[tauri::command]
+pub async fn convert_to_task(
+    state: tauri::State<'_, AppState>,
+    source_rel_path: String,
+    line_index: usize,
+    expected_hash: String,
+) -> Result<ConvertToTaskResult, AppError> {
+    let ws = state.active_workspace()?;
+    run_blocking(move || convert_to_task_impl(&ws, &source_rel_path, line_index, &expected_hash))
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -290,11 +434,12 @@ mod tests {
                 seq
             ));
             let vault_dir = base.join("vault");
-            let db_path = base.join("cache").join("index.db");
+            let cache_dir = base.join("cache");
+            let db_path = cache_dir.join("index.db");
             std::fs::create_dir_all(&vault_dir).unwrap();
             let (db, _) = IndexDb::open_or_recover(&db_path).unwrap();
             let canon = canonical_workspace_root(&vault_dir).unwrap();
-            let ws = WorkspaceState::new(canon, Arc::new(db));
+            let ws = WorkspaceState::new(canon, Arc::new(db), &cache_dir);
             Self { root: base, ws }
         }
     }
@@ -406,5 +551,131 @@ mod tests {
         let rem_content =
             std::fs::read_to_string(vault.ws.root.join("Tasks/Call Alex.md")).unwrap();
         assert!(rem_content.contains("reminder_at:"));
+    }
+
+    #[test]
+    fn test_convert_to_task_creates_task_file_and_rewrites_source_line() {
+        let vault = TestTaskVault::new();
+        let rel = "Daily/2026-12-07.md";
+        let abs = vault.ws.root.join(rel);
+        let initial = "\
+# 2026-12-07
+- [ ] Beli domain !high @due(2026-12-10)
+  - [x] Subtask done @remind(2026-12-08T09:00:00Z) #ops
+- [ ] Review: Q4?
+```markdown
+- [ ] Task inside code fence
+```
+";
+        let hash0 = atomic_write_lf(&abs, initial).unwrap();
+        vault
+            .ws
+            .db
+            .upsert_page(
+                rel,
+                1000,
+                initial.len() as i64,
+                &hash0,
+                &nyatat_core::parser::parse_note_content(rel, initial),
+                false,
+            )
+            .unwrap();
+
+        // Stale expected_hash must fail with ConflictDetected
+        assert!(matches!(
+            convert_to_task_impl(&vault.ws, rel, 1, "stale-hash"),
+            Err(AppError::ConflictDetected { .. })
+        ));
+
+        // Non-task line and fenced code block line must fail with InvalidLineTask
+        assert!(matches!(
+            convert_to_task_impl(&vault.ws, rel, 0, &hash0),
+            Err(AppError::InvalidLineTask(_))
+        ));
+        assert!(matches!(
+            convert_to_task_impl(&vault.ws, rel, 5, &hash0),
+            Err(AppError::InvalidLineTask(_))
+        ));
+
+        // Convert line 1 (`- [ ] Beli domain !high @due(2026-12-10)`)
+        let res1 = convert_to_task_impl(&vault.ws, rel, 1, &hash0).unwrap();
+        assert_eq!(res1.task_note.rel_path, "Tasks/Beli domain.md");
+        assert_eq!(
+            res1.task_note.frontmatter.get("status").and_then(|v| v.as_str()),
+            Some("To Do")
+        );
+        assert_eq!(
+            res1.task_note
+                .frontmatter
+                .get("priority")
+                .and_then(|v| v.as_str()),
+            Some("high")
+        );
+        assert_eq!(
+            res1.task_note
+                .frontmatter
+                .get("due_date")
+                .and_then(|v| v.as_str()),
+            Some("2026-12-10")
+        );
+
+        let after1 = std::fs::read_to_string(&abs).unwrap();
+        assert_eq!(res1.updated_source_hash, sha256_hex(&after1));
+        assert!(after1.contains("\n- [ ] [[Beli domain]]\n"));
+
+        // Backlink & wikilink resolution should resolve immediately
+        assert_eq!(
+            vault.ws.db.resolve_wikilink("Beli domain").unwrap().as_deref(),
+            Some("Tasks/Beli domain.md")
+        );
+        let backlinks = vault.ws.db.get_backlinks(&res1.task_note.id).unwrap();
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].source_rel_path, rel);
+
+        // Convert indented completed task with @remind and #ops
+        let res2 = convert_to_task_impl(&vault.ws, rel, 2, &res1.updated_source_hash).unwrap();
+        assert_eq!(res2.task_note.rel_path, "Tasks/Subtask done.md");
+        assert_eq!(
+            res2.task_note
+                .frontmatter
+                .get("reminder_at")
+                .and_then(|v| v.as_str()),
+            Some("2026-12-08T09:00:00Z")
+        );
+        assert_eq!(
+            res2.task_note.frontmatter.get("tags"),
+            Some(&serde_json::json!(["ops"]))
+        );
+        let after2 = std::fs::read_to_string(&abs).unwrap();
+        assert!(after2.contains("\n  - [x] [[Subtask done]]\n"));
+
+        // Convert task with Windows-illegal chars (`Review: Q4?`)
+        let res3 = convert_to_task_impl(&vault.ws, rel, 3, &res2.updated_source_hash).unwrap();
+        assert_eq!(res3.task_note.rel_path, "Tasks/Review - Q4.md");
+        assert_eq!(res3.task_note.title, "Review: Q4?");
+        assert_eq!(
+            res3.task_note.frontmatter.get("title").and_then(|v| v.as_str()),
+            Some("Review: Q4?")
+        );
+        let after3 = std::fs::read_to_string(&abs).unwrap();
+        assert!(after3.contains("\n- [ ] [[Review - Q4]]\n"));
+
+        // Collision on existing `Tasks/Beli domain.md` must create `Tasks/Beli domain-2.md`
+        let with_dup = format!("{after3}- [ ] Beli domain !low\n");
+        let dup_hash = atomic_write_lf(&abs, &with_dup).unwrap();
+        let dup_line_idx = with_dup.split('\n').count() - 2;
+        let res4 = convert_to_task_impl(&vault.ws, rel, dup_line_idx, &dup_hash).unwrap();
+        assert_eq!(res4.task_note.rel_path, "Tasks/Beli domain-2.md");
+        let after4 = std::fs::read_to_string(&abs).unwrap();
+        assert!(after4.contains("\n- [ ] [[Beli domain-2]]\n"));
+        assert_eq!(
+            vault
+                .ws
+                .db
+                .resolve_wikilink("Beli domain-2")
+                .unwrap()
+                .as_deref(),
+            Some("Tasks/Beli domain-2.md")
+        );
     }
 }

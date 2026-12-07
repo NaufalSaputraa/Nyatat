@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use chrono::Local;
 use nyatat_core::error::AppError;
 use nyatat_core::fs_ops::{
-    atomic_rename_file, atomic_write_lf, normalize_lf_and_strip_bom, read_note_raw,
-    resolve_safe_path, sanitize_filename_stem, scan_workspace_tree, sha256_hex, trash_path,
+    atomic_rename_file, atomic_write_lf, is_ignored_path, normalize_lf_and_strip_bom,
+    read_note_raw, resolve_safe_path, sanitize_filename_stem, scan_workspace_tree, sha256_hex,
+    trash_path,
 };
-use nyatat_core::models::{NoteDocument, SaveNoteResult};
+use nyatat_core::models::{NoteDocument, SaveNoteResult, SnapshotReason};
 use nyatat_core::parser::{
     apply_frontmatter_patch, parse_note_content, rewrite_wikilinks_in_markdown, stitch_doc_save,
 };
@@ -49,7 +50,7 @@ pub(crate) fn strip_md_suffix(s: &str) -> &str {
     }
 }
 
-fn rel_stem(rel_path: &str) -> &str {
+pub(crate) fn rel_stem(rel_path: &str) -> &str {
     let file_name = rel_path
         .rsplit_once('/')
         .map(|(_, f)| f)
@@ -145,6 +146,7 @@ pub fn save_note_impl(
     body_markdown: Option<&str>,
     raw_content: Option<&str>,
     properties: Option<&serde_json::Map<String, serde_json::Value>>,
+    snapshot_reason: Option<SnapshotReason>,
 ) -> Result<SaveNoteResult, AppError> {
     ensure_note_rel_path(rel_path)?;
     let abs_path = resolve_safe_path(&ws.root, rel_path, true)?;
@@ -208,6 +210,7 @@ pub fn save_note_impl(
         ));
     };
 
+    ws.create_snapshot_if_needed(rel_path, &disk_raw, snapshot_reason)?;
     write_and_index_note(ws, rel_path, &abs_path, &new_content, false)
 }
 
@@ -587,6 +590,27 @@ pub fn rename_folder_impl(
     })
 }
 
+fn snapshot_before_delete(
+    ws: &WorkspaceState,
+    rel_path: &str,
+    abs_path: &Path,
+) -> Result<(), AppError> {
+    if is_ignored_path(&ws.root, rel_path)? {
+        return Ok(());
+    }
+    match read_note_raw(abs_path) {
+        Ok(content) => {
+            ws.snapshots
+                .create_snapshot(rel_path, &content, SnapshotReason::PreDelete)?;
+        }
+        Err(err @ (AppError::FileTooLarge { .. } | AppError::ParseError(_))) => {
+            tracing::warn!(rel_path = %rel_path, error = %err, "Skipping pre-delete snapshot for unreadable/oversized note");
+        }
+        Err(err) => return Err(err),
+    }
+    Ok(())
+}
+
 pub fn delete_note_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), AppError> {
     ensure_note_rel_path(rel_path)?;
     let abs_path = resolve_safe_path(&ws.root, rel_path, true)?;
@@ -595,6 +619,7 @@ pub fn delete_note_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), AppEr
             "Path is a directory, not a note: {rel_path}"
         )));
     }
+    snapshot_before_delete(ws, rel_path, &abs_path)?;
     trash_path(&abs_path)?;
     ws.db.delete_page_by_rel_path(rel_path)?;
     Ok(())
@@ -611,6 +636,15 @@ pub fn delete_folder_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), App
     }
 
     let prefix = format!("{clean}/");
+    let tree = scan_workspace_tree(&ws.root)?;
+    let mut all_files = Vec::new();
+    flatten_tree_files(&tree, &mut all_files);
+    for child_rel in all_files.into_iter().filter(|p| p.starts_with(&prefix)) {
+        if let Ok(child_abs) = resolve_safe_path(&ws.root, &child_rel, true) {
+            snapshot_before_delete(ws, &child_rel, &child_abs)?;
+        }
+    }
+
     let indexed_paths: Vec<String> = ws
         .db
         .get_indexed_mtimes()?
@@ -750,6 +784,7 @@ pub async fn save_note(
     body_markdown: Option<String>,
     raw_content: Option<String>,
     properties: Option<serde_json::Map<String, serde_json::Value>>,
+    snapshot_reason: Option<SnapshotReason>,
 ) -> Result<SaveNoteResult, AppError> {
     let ws = state.active_workspace()?;
     run_blocking(move || {
@@ -760,6 +795,7 @@ pub async fn save_note(
             body_markdown.as_deref(),
             raw_content.as_deref(),
             properties.as_ref(),
+            snapshot_reason,
         )
     })
     .await
@@ -874,11 +910,12 @@ mod tests {
                 seq
             ));
             let vault_dir = base.join("vault");
-            let db_path = base.join("cache").join("index.db");
+            let cache_dir = base.join("cache");
+            let db_path = cache_dir.join("index.db");
             std::fs::create_dir_all(&vault_dir).unwrap();
             let (db, _) = IndexDb::open_or_recover(&db_path).unwrap();
             let canon = canonical_workspace_root(&vault_dir).unwrap();
-            let ws = WorkspaceState::new(canon, Arc::new(db));
+            let ws = WorkspaceState::new(canon, Arc::new(db), &cache_dir);
             Self { root: base, ws }
         }
     }
@@ -916,6 +953,7 @@ mod tests {
             Some("Updated body from Doc mode\n"),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -941,6 +979,7 @@ mod tests {
             Some("# Plain Note\nUpdated paragraph\n"),
             None,
             None,
+            None,
         )
         .unwrap();
 
@@ -961,6 +1000,7 @@ mod tests {
             "Conflict.md",
             "stale-hash-0000",
             Some("# Title\nClient stale edit\n"),
+            None,
             None,
             None,
         )
@@ -1101,6 +1141,7 @@ mod tests {
             &doc.content_hash,
             None,
             Some("# BOM Note\r\nLine 1\r\nLine 2\r\n"),
+            None,
             None,
         )
         .unwrap();

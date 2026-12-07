@@ -98,9 +98,14 @@ mod tests {
             seq
         ));
         let vault = base.join("vault");
+        let cache = base.join("cache");
         std::fs::create_dir_all(&vault).unwrap();
-        let (db, _) = IndexDb::open_or_recover(&base.join("cache/index.db")).unwrap();
-        let ws = WorkspaceState::new(canonical_workspace_root(&vault).unwrap(), Arc::new(db));
+        let (db, _) = IndexDb::open_or_recover(&cache.join("index.db")).unwrap();
+        let ws = WorkspaceState::new(
+            canonical_workspace_root(&vault).unwrap(),
+            Arc::new(db),
+            &cache,
+        );
 
         let now = Utc::now();
         let due_at = (now - Duration::minutes(1)).to_rfc3339_opts(SecondsFormat::Secs, true);

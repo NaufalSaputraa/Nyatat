@@ -1,10 +1,17 @@
 use nyatat_core::error::AppError;
-use nyatat_core::models::SearchHit;
+use nyatat_core::models::{BacklinkItem, SearchHit};
+use serde::{Deserialize, Serialize};
 
 use crate::state::{run_blocking, AppState, WorkspaceState};
 
 const DEFAULT_SEARCH_LIMIT: usize = 50;
 const MAX_SEARCH_LIMIT: usize = 500;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedWikilink {
+    pub rel_path: String,
+}
 
 pub fn search_notes_impl(
     ws: &WorkspaceState,
@@ -15,6 +22,21 @@ pub fn search_notes_impl(
 ) -> Result<Vec<SearchHit>, AppError> {
     let effective_limit = limit.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT);
     ws.db.search_notes(query, tag, status, effective_limit)
+}
+
+pub fn get_backlinks_impl(
+    ws: &WorkspaceState,
+    page_id: &str,
+) -> Result<Vec<BacklinkItem>, AppError> {
+    ws.db.get_backlinks(page_id)
+}
+
+pub fn resolve_wikilink_impl(
+    ws: &WorkspaceState,
+    target_raw: &str,
+) -> Result<Option<ResolvedWikilink>, AppError> {
+    let rel = ws.db.resolve_wikilink(target_raw)?;
+    Ok(rel.map(|rel_path| ResolvedWikilink { rel_path }))
 }
 
 #[tauri::command]
@@ -30,6 +52,24 @@ pub async fn search_notes(
         search_notes_impl(&ws, &query, tag.as_deref(), status.as_deref(), limit)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn get_backlinks(
+    state: tauri::State<'_, AppState>,
+    page_id: String,
+) -> Result<Vec<BacklinkItem>, AppError> {
+    let ws = state.active_workspace()?;
+    run_blocking(move || get_backlinks_impl(&ws, &page_id)).await
+}
+
+#[tauri::command]
+pub async fn resolve_wikilink(
+    state: tauri::State<'_, AppState>,
+    target_raw: String,
+) -> Result<Option<ResolvedWikilink>, AppError> {
+    let ws = state.active_workspace()?;
+    run_blocking(move || resolve_wikilink_impl(&ws, &target_raw)).await
 }
 
 #[cfg(test)]
@@ -57,7 +97,11 @@ mod tests {
         let vault = base.join("vault");
         std::fs::create_dir_all(&vault).unwrap();
         let (db, _) = IndexDb::open_or_recover(&base.join("cache/index.db")).unwrap();
-        let ws = WorkspaceState::new(canonical_workspace_root(&vault).unwrap(), Arc::new(db));
+        let ws = WorkspaceState::new(
+            canonical_workspace_root(&vault).unwrap(),
+            Arc::new(db),
+            &base.join("cache"),
+        );
 
         let n1 = "---\ntitle: Roadmap Q4\nstatus: In Progress\ntags: [planning]\n---\nDeliver MVP.\n";
         let h1 = atomic_write_lf(&ws.root.join("Roadmap.md"), n1).unwrap();
@@ -69,6 +113,68 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rel_path, "Roadmap.md");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_get_backlinks_and_resolve_wikilink_impl() {
+        let seq = SEARCH_TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!(
+            "nyatat-search-test-{}-{}",
+            std::process::id(),
+            seq
+        ));
+        let vault = base.join("vault");
+        let cache = base.join("cache");
+        std::fs::create_dir_all(&vault).unwrap();
+        let (db, _) = IndexDb::open_or_recover(&cache.join("index.db")).unwrap();
+        let ws = WorkspaceState::new(canonical_workspace_root(&vault).unwrap(), Arc::new(db), &cache);
+
+        let target_raw = "# Project Alpha\nCore spec.\n";
+        let target_hash = atomic_write_lf(&ws.root.join("Projects/Alpha.md"), target_raw).unwrap();
+        let target_id = ws
+            .db
+            .upsert_page(
+                "Projects/Alpha.md",
+                1,
+                target_raw.len() as i64,
+                &target_hash,
+                &parse_note_content("Projects/Alpha.md", target_raw),
+                false,
+            )
+            .unwrap();
+
+        let source_raw = "# Daily\nDiscussed [[Alpha#Scope|Alpha Spec]].\n";
+        let source_hash = atomic_write_lf(&ws.root.join("Daily/Today.md"), source_raw).unwrap();
+        ws.db
+            .upsert_page(
+                "Daily/Today.md",
+                1,
+                source_raw.len() as i64,
+                &source_hash,
+                &parse_note_content("Daily/Today.md", source_raw),
+                false,
+            )
+            .unwrap();
+
+        let resolved = resolve_wikilink_impl(&ws, "Alpha").unwrap();
+        assert_eq!(
+            resolved,
+            Some(ResolvedWikilink {
+                rel_path: "Projects/Alpha.md".to_string()
+            })
+        );
+        assert_eq!(resolve_wikilink_impl(&ws, "Missing Note").unwrap(), None);
+
+        let backlinks = get_backlinks_impl(&ws, &target_id).unwrap();
+        assert_eq!(backlinks.len(), 1);
+        assert_eq!(backlinks[0].source_rel_path, "Daily/Today.md");
+        assert_eq!(backlinks[0].source_title, "Today");
+        assert_eq!(
+            backlinks[0].context_line,
+            "Discussed [[Alpha#Scope|Alpha Spec]]."
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

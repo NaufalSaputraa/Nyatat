@@ -7,9 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, SecondsFormat, Utc};
 use nyatat_core::db::IndexDb;
 use nyatat_core::error::AppError;
-use nyatat_core::fs_ops::{atomic_write_lf, resolve_safe_path, sha256_hex};
-use nyatat_core::models::{FileTreeNode, NoteDocument, SaveNoteResult};
+use nyatat_core::fs_ops::{atomic_write_lf, is_ignored_path, resolve_safe_path, sha256_hex};
+use nyatat_core::models::{
+    FileTreeNode, NoteDocument, SaveNoteResult, SnapshotEntry, SnapshotReason,
+};
 use nyatat_core::parser::parse_note_content;
+use nyatat_core::snapshots::SnapshotStore;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,17 +84,41 @@ pub struct AppConfigResponse {
     pub workspace_config: Option<WorkspaceConfig>,
 }
 
+/// Minimum elapsed seconds between automatic periodic snapshots for a note.
+pub const PERIODIC_SNAPSHOT_INTERVAL_SECS: i64 = 300;
+
 /// Active workspace runtime state shared across IPC commands, protocol handler, and reminder ticker.
 pub struct WorkspaceState {
     pub root: PathBuf,
     pub name: String,
     pub db: Arc<IndexDb>,
+    pub snapshots: Arc<SnapshotStore>,
     pub config_path: PathBuf,
     pub is_indexing: Arc<AtomicBool>,
 }
 
+pub fn should_take_periodic_snapshot(latest_created_at: Option<&str>, now: DateTime<Utc>) -> bool {
+    let Some(ts_str) = latest_created_at else {
+        return true;
+    };
+    let Ok(parsed) = DateTime::parse_from_rfc3339(ts_str) else {
+        return true;
+    };
+    now.signed_duration_since(parsed.with_timezone(&Utc))
+        > chrono::Duration::seconds(PERIODIC_SNAPSHOT_INTERVAL_SECS)
+}
+
 impl WorkspaceState {
-    pub fn new(root: PathBuf, db: Arc<IndexDb>) -> Self {
+    pub fn new(root: PathBuf, db: Arc<IndexDb>, app_cache_root: &Path) -> Self {
+        let snapshots = Arc::new(SnapshotStore::new(app_cache_root, &root));
+        Self::with_snapshots(root, db, snapshots)
+    }
+
+    pub fn with_snapshots(
+        root: PathBuf,
+        db: Arc<IndexDb>,
+        snapshots: Arc<SnapshotStore>,
+    ) -> Self {
         let name = root
             .file_name()
             .and_then(|n| n.to_str())
@@ -103,8 +130,45 @@ impl WorkspaceState {
             root,
             name,
             db,
+            snapshots,
             config_path,
             is_indexing: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Captures a snapshot when `rel_path` is not ignored and either `reason` is explicitly
+    /// provided or the newest snapshot is missing / older than `PERIODIC_SNAPSHOT_INTERVAL_SECS`.
+    pub fn create_snapshot_if_needed(
+        &self,
+        rel_path: &str,
+        current_content: &str,
+        reason: Option<SnapshotReason>,
+    ) -> Result<Option<SnapshotEntry>, AppError> {
+        if is_ignored_path(&self.root, rel_path)? {
+            return Ok(None);
+        }
+
+        match reason {
+            Some(explicit_reason) => {
+                let entry =
+                    self.snapshots
+                        .create_snapshot(rel_path, current_content, explicit_reason)?;
+                Ok(Some(entry))
+            }
+            None => {
+                let existing = self.snapshots.list_snapshots(rel_path)?;
+                let latest_ts = existing.first().map(|entry| entry.created_at.as_str());
+                if should_take_periodic_snapshot(latest_ts, Utc::now()) {
+                    let entry = self.snapshots.create_snapshot(
+                        rel_path,
+                        current_content,
+                        SnapshotReason::Periodic,
+                    )?;
+                    Ok(Some(entry))
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
 }

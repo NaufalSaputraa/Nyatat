@@ -66,7 +66,11 @@ pub fn open_workspace_impl(
     }
 
     let total_pages = db.get_indexed_mtimes()?.len();
-    let ws = Arc::new(WorkspaceState::new(canon_root.clone(), Arc::new(db)));
+    let ws = Arc::new(WorkspaceState::new(
+        canon_root.clone(),
+        Arc::new(db),
+        &state.app_cache_root,
+    ));
     ws.is_indexing.store(true, Ordering::Release);
 
     let generation = state.indexing_generation.fetch_add(1, Ordering::AcqRel) + 1;

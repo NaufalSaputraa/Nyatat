@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  createNote,
   formatAppError,
   isAppError,
   readNote,
@@ -22,6 +23,7 @@ export interface DocumentSession {
   lastSavedAt: string | null;
   error: string | null;
   conflict: { diskHash: string; diskContent: string } | null;
+  deletedOnDisk: boolean;
   revision: number;
 }
 
@@ -54,6 +56,11 @@ interface EditorState {
   syncExternalHash: (relPath: string, newHash: string) => void;
   applyExternalReload: (doc: NoteDocument) => void;
   syncAfterExternalMutation: (relPath: string, newHash: string) => Promise<void>;
+  handleExternalFileChanged: (relPath: string, newHash: string) => Promise<void>;
+  handleExternalFileDeleted: (relPath: string) => void;
+  resolveConflictKeepMine: (relPath: string) => Promise<SaveNoteResult | null>;
+  saveConflictCopy: (relPath: string) => Promise<NoteDocument | null>;
+  recreateDeletedNote: (relPath: string) => Promise<NoteDocument | null>;
   renameDocumentPath: (oldRelPath: string, newRelPath: string) => void;
   evictDocument: (relPath: string) => void;
   clearConflict: (relPath: string) => void;
@@ -112,6 +119,32 @@ function computeAnyDirty(docs: Record<string, DocumentSession>): boolean {
   return Object.values(docs).some((session) => session.isDirty || session.isSaving);
 }
 
+function splitRelPath(relPath: string): { folderRelPath: string; stem: string } {
+  const slash = relPath.lastIndexOf("/");
+  const folderRelPath = slash >= 0 ? relPath.slice(0, slash) : "";
+  const leaf = slash >= 0 ? relPath.slice(slash + 1) : relPath;
+  const stem = leaf.replace(/\.md$/i, "") || leaf;
+  return { folderRelPath, stem };
+}
+
+function buildCopySavePayload(session: DocumentSession): SaveNoteOptions | null {
+  if (session.pendingRawContent !== undefined) {
+    return { rawContent: session.pendingRawContent };
+  }
+  const bodyMarkdown =
+    session.pendingBodyMarkdown ?? session.document.bodyMarkdown;
+  const hasProps =
+    session.document.hasFrontmatter &&
+    Object.keys(session.document.frontmatter).length > 0;
+  if (!bodyMarkdown && !hasProps) {
+    return null;
+  }
+  return {
+    bodyMarkdown,
+    ...(hasProps ? { properties: session.document.frontmatter } : {}),
+  };
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   activeRelPath: null,
   documentsByPath: {},
@@ -128,6 +161,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           [doc.relPath]: {
             ...existing,
             error: null,
+            deletedOnDisk: false,
             conflict: diskChanged
               ? { diskHash: doc.contentHash, diskContent: doc.rawContent }
               : null,
@@ -152,6 +186,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           lastSavedAt: doc.updatedAt,
           error: null,
           conflict: null,
+          deletedOnDisk: false,
           revision: existing ? existing.revision : 0,
         },
       };
@@ -200,11 +235,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             lastSavedAt: doc.updatedAt,
             error: null,
             conflict: null,
+            deletedOnDisk: false,
             revision: (existing?.revision ?? 0) + 1,
           },
         };
         return {
-          activeRelPath: doc.relPath,
+          activeRelPath: state.activeRelPath ?? doc.relPath,
           documentsByPath: nextDocs,
           isDirty: computeAnyDirty(nextDocs),
           isLoading: false,
@@ -343,6 +379,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               lastSavedAt: result.updatedAt,
               error: null,
               conflict: null,
+              deletedOnDisk: false,
             },
           };
           return {
@@ -535,6 +572,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               lastSavedAt: result.updatedAt,
               error: null,
               conflict: null,
+              deletedOnDisk: false,
             },
           };
           return {
@@ -625,6 +663,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               lastSavedAt: restoredDoc.updatedAt,
               error: null,
               conflict: null,
+              deletedOnDisk: false,
               revision: (existing?.revision ?? 0) + 1,
             },
           };
@@ -697,6 +736,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           lastSavedAt: doc.updatedAt,
           error: null,
           conflict: null,
+          deletedOnDisk: false,
           revision: existing.revision + 1,
         },
       };
@@ -721,6 +761,214 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } catch {
       // Ignore if readNote fails or is unmocked in isolated unit tests
     }
+  },
+
+  handleExternalFileChanged: async (relPath, newHash) => {
+    const session = get().documentsByPath[relPath];
+    if (!session) {
+      return;
+    }
+    if (!session.deletedOnDisk && session.baseHash === newHash) {
+      return;
+    }
+    if (!session.isDirty) {
+      try {
+        await get().reloadNoteFromDisk(relPath);
+      } catch {
+        // Ignore transient read errors during external file updates
+      }
+      return;
+    }
+
+    try {
+      const doc = await readNote(relPath);
+      set((state) => {
+        const current = state.documentsByPath[relPath];
+        if (!current || !current.isDirty) {
+          return state;
+        }
+        const nextDocs: Record<string, DocumentSession> = {
+          ...state.documentsByPath,
+          [relPath]: {
+            ...current,
+            deletedOnDisk: false,
+            conflict: {
+              diskHash: doc.contentHash,
+              diskContent: doc.rawContent,
+            },
+          },
+        };
+        return {
+          documentsByPath: nextDocs,
+          isDirty: computeAnyDirty(nextDocs),
+        };
+      });
+    } catch {
+      set((state) => {
+        const current = state.documentsByPath[relPath];
+        if (!current || !current.isDirty) {
+          return state;
+        }
+        return {
+          documentsByPath: {
+            ...state.documentsByPath,
+            [relPath]: {
+              ...current,
+              deletedOnDisk: false,
+              conflict: current.conflict ?? {
+                diskHash: newHash,
+                diskContent: "",
+              },
+            },
+          },
+        };
+      });
+    }
+  },
+
+  handleExternalFileDeleted: (relPath) => {
+    clearDebounceTimer(relPath);
+    set((state) => {
+      const s = state.documentsByPath[relPath];
+      if (!s) return state;
+      const nextDocs: Record<string, DocumentSession> = {
+        ...state.documentsByPath,
+        [relPath]: {
+          ...s,
+          deletedOnDisk: true,
+          conflict: null,
+        },
+      };
+      return {
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+  },
+
+  resolveConflictKeepMine: async (relPath) => {
+    const session = get().documentsByPath[relPath];
+    if (!session) {
+      return null;
+    }
+    const diskHash = session.conflict?.diskHash ?? session.baseHash;
+    const payload: SaveNoteOptions =
+      session.pendingRawContent !== undefined
+        ? { rawContent: session.pendingRawContent, snapshotReason: "pre_conflict" }
+        : {
+            bodyMarkdown:
+              session.pendingBodyMarkdown ?? session.document.bodyMarkdown,
+            snapshotReason: "pre_conflict",
+          };
+
+    set((state) => {
+      const current = state.documentsByPath[relPath];
+      if (!current) return state;
+      return {
+        documentsByPath: {
+          ...state.documentsByPath,
+          [relPath]: {
+            ...current,
+            baseHash: diskHash,
+          },
+        },
+      };
+    });
+
+    return get().saveNowWithReason(relPath, payload);
+  },
+
+  saveConflictCopy: async (relPath) => {
+    const session = get().documentsByPath[relPath];
+    if (!session) {
+      return null;
+    }
+    const { folderRelPath, stem } = splitRelPath(relPath);
+    const baseTitle = session.document.title.trim() || stem;
+    const copyTitle = `${baseTitle} (Conflict Copy)`;
+    const created = await createNote(folderRelPath, copyTitle);
+    const savePayload = buildCopySavePayload(session);
+
+    let copyDoc = created;
+    if (savePayload) {
+      await saveNote(created.relPath, created.contentHash, savePayload);
+      const reloadedCopy = await readNote(created.relPath).catch(() => null);
+      if (reloadedCopy) {
+        copyDoc = reloadedCopy;
+      }
+    }
+
+    await get().reloadNoteFromDisk(relPath).catch(() => {
+      get().clearConflict(relPath);
+    });
+    return copyDoc;
+  },
+
+  recreateDeletedNote: async (relPath) => {
+    const session = get().documentsByPath[relPath];
+    if (!session) {
+      return null;
+    }
+    clearDebounceTimer(relPath);
+    pendingPayloads.delete(relPath);
+    bumpSaveSeq(relPath);
+
+    const { folderRelPath, stem } = splitRelPath(relPath);
+    const created = await createNote(folderRelPath, stem);
+    const savePayload = buildCopySavePayload(session);
+    let finalDoc = created;
+    if (savePayload) {
+      const saved = await saveNote(
+        created.relPath,
+        created.contentHash,
+        savePayload
+      );
+      const reloaded = await readNote(created.relPath).catch(() => null);
+      finalDoc = reloaded ?? {
+        ...session.document,
+        id: saved.id,
+        relPath: created.relPath,
+        contentHash: saved.contentHash,
+        updatedAt: saved.updatedAt,
+        ...(savePayload.bodyMarkdown !== undefined
+          ? { bodyMarkdown: savePayload.bodyMarkdown }
+          : {}),
+        ...(savePayload.rawContent !== undefined
+          ? { rawContent: savePayload.rawContent }
+          : {}),
+      };
+    }
+
+    set((state) => {
+      const existing = state.documentsByPath[relPath];
+      const nextDocs = { ...state.documentsByPath };
+      if (finalDoc.relPath !== relPath) {
+        delete nextDocs[relPath];
+      }
+      nextDocs[finalDoc.relPath] = {
+        document: finalDoc,
+        baseHash: finalDoc.contentHash,
+        pendingBodyMarkdown: undefined,
+        pendingRawContent: undefined,
+        isDirty: false,
+        isSaving: false,
+        lastSavedAt: finalDoc.updatedAt,
+        error: null,
+        conflict: null,
+        deletedOnDisk: false,
+        revision: (existing?.revision ?? 0) + 1,
+      };
+      return {
+        activeRelPath:
+          state.activeRelPath === relPath
+            ? finalDoc.relPath
+            : state.activeRelPath,
+        documentsByPath: nextDocs,
+        isDirty: computeAnyDirty(nextDocs),
+      };
+    });
+
+    return finalDoc;
   },
 
   renameDocumentPath: (oldRelPath, newRelPath) => {
@@ -785,7 +1033,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return {
         documentsByPath: {
           ...state.documentsByPath,
-          [relPath]: { ...s, conflict: null, error: null },
+          [relPath]: {
+            ...s,
+            conflict: null,
+            deletedOnDisk: false,
+            error: null,
+          },
         },
       };
     });

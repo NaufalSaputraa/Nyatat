@@ -149,6 +149,26 @@ export interface HealthDiagnostics {
   lastErrors: string[];
 }
 
+export type FileChangeSource = "external" | "self";
+
+export interface FileChangedEvent {
+  relPath: string;
+  newHash: string;
+  source: FileChangeSource;
+}
+
+export interface FileDeletedEvent {
+  relPath: string;
+}
+
+export interface ImportSummary {
+  importedPages: number;
+  importedDatabases: number;
+  importedAssets: number;
+  rewrittenLinks: number;
+  warnings: string[];
+}
+
 export interface RebuildIndexResult {
   totalPages: number;
   elapsedMs: number;

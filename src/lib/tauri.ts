@@ -11,7 +11,11 @@ import type {
   AppError,
   BacklinkItem,
   ConvertToTaskResult,
+  FileChangedEvent,
+  FileDeletedEvent,
   FileTreeNode,
+  HealthDiagnostics,
+  ImportSummary,
   IndexProgressPayload,
   MigrateTasksResult,
   NoteDocument,
@@ -345,6 +349,21 @@ export async function aiParseSmartInput(
   return invoke<SmartInputPreview[]>("ai_parse_smart_input", { text });
 }
 
+export async function importNotionZip(
+  zipPath: string,
+  targetFolder: string
+): Promise<ImportSummary> {
+  return invoke<ImportSummary>("import_notion_zip", { zipPath, targetFolder });
+}
+
+export async function getHealthDiagnostics(): Promise<HealthDiagnostics> {
+  return invoke<HealthDiagnostics>("get_health_diagnostics");
+}
+
+export async function exportDiagnosticsBundle(destPath: string): Promise<void> {
+  return invoke<void>("export_diagnostics_bundle", { destPath });
+}
+
 export async function pickWorkspaceDirectory(): Promise<string | null> {
   if (!isTauriRuntime()) {
     return null;
@@ -409,6 +428,18 @@ export function onReminderDue(
   handler: (payload: ReminderDuePayload) => void
 ): Promise<UnlistenFn> {
   return safeListen<ReminderDuePayload>("nyatat://reminder-due", handler);
+}
+
+export function onFileChanged(
+  handler: (payload: FileChangedEvent) => void
+): Promise<UnlistenFn> {
+  return safeListen<FileChangedEvent>("nyatat://file-changed", handler);
+}
+
+export function onFileDeleted(
+  handler: (payload: FileDeletedEvent) => void
+): Promise<UnlistenFn> {
+  return safeListen<FileDeletedEvent>("nyatat://file-deleted", handler);
 }
 
 export async function onCloseRequestedFlush(

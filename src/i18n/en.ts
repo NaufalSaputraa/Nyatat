@@ -50,6 +50,8 @@ export const en = {
     languageLabel: "Switch language",
     askAi: "Ask AI",
     aiSettings: "AI Settings",
+    importNotion: "Import Notion",
+    diagnostics: "Health Diagnostics",
     themeLight: "Theme: Light",
     themeDark: "Theme: Dark",
     themeSystem: "Theme: System",
@@ -337,6 +339,54 @@ export const en = {
       "Select notes with + Active Note, @Note, or @Folder, then ask a question.",
     clearHistory: "Clear",
   },
+  conflictBanner: {
+    conflictTitle: "This note was modified externally while you have unsaved edits.",
+    reloadFromDisk: "Reload from Disk",
+    keepMine: "Keep Mine",
+    keepingMine: "Saving...",
+    saveAsCopy: "Save as Copy",
+    savingCopy: "Creating copy...",
+    deletedTitle: "This note was deleted or moved on disk.",
+    restoreToDisk: "Restore / Recreate on Disk",
+    restoringToDisk: "Restoring...",
+    closeTab: "Close Tab",
+  },
+  notionImport: {
+    title: "Import from Notion",
+    subtitle: "Import a Notion Markdown & CSV .zip export into your workspace",
+    zipLabel: "Notion export (.zip)",
+    zipPlaceholder: "Select or enter path to notion-export.zip",
+    browseZip: "Browse .zip",
+    targetFolderLabel: "Target folder",
+    targetFolderPlaceholder: "Imported/Notion",
+    submit: "Import Notion",
+    importing: "Importing...",
+    close: "Close",
+    summaryTitle: "Import Complete",
+    pages: "Pages",
+    databases: "Databases",
+    assets: "Assets",
+    rewrittenLinks: "Rewritten links",
+    warnings: "Warnings",
+    noWarnings: "No warnings",
+  },
+  diagnostics: {
+    title: "Health Diagnostics",
+    subtitle: "Workspace index health, storage footprint, and sanitized logs",
+    loading: "Collecting diagnostics...",
+    refresh: "Refresh",
+    totalPages: "Total pages",
+    totalTasks: "Total tasks",
+    indexSize: "Index size",
+    snapshotSize: "Snapshot size",
+    ftsLatency: "FTS latency",
+    recentErrors: "Recent warnings & errors (sanitized)",
+    noErrors: "No recent warnings or errors recorded.",
+    exportBundle: "Export Sanitized Bundle",
+    exporting: "Exporting...",
+    exportedNotice: "Sanitized diagnostics bundle exported.",
+    close: "Close",
+  },
 } as const;
 
 export interface Translations {
@@ -378,6 +428,8 @@ export interface Translations {
     languageLabel: string;
     askAi: string;
     aiSettings: string;
+    importNotion: string;
+    diagnostics: string;
     themeLight: string;
     themeDark: string;
     themeSystem: string;
@@ -659,5 +711,53 @@ export interface Translations {
     streaming: string;
     emptyState: string;
     clearHistory: string;
+  };
+  conflictBanner: {
+    conflictTitle: string;
+    reloadFromDisk: string;
+    keepMine: string;
+    keepingMine: string;
+    saveAsCopy: string;
+    savingCopy: string;
+    deletedTitle: string;
+    restoreToDisk: string;
+    restoringToDisk: string;
+    closeTab: string;
+  };
+  notionImport: {
+    title: string;
+    subtitle: string;
+    zipLabel: string;
+    zipPlaceholder: string;
+    browseZip: string;
+    targetFolderLabel: string;
+    targetFolderPlaceholder: string;
+    submit: string;
+    importing: string;
+    close: string;
+    summaryTitle: string;
+    pages: string;
+    databases: string;
+    assets: string;
+    rewrittenLinks: string;
+    warnings: string;
+    noWarnings: string;
+  };
+  diagnostics: {
+    title: string;
+    subtitle: string;
+    loading: string;
+    refresh: string;
+    totalPages: string;
+    totalTasks: string;
+    indexSize: string;
+    snapshotSize: string;
+    ftsLatency: string;
+    recentErrors: string;
+    noErrors: string;
+    exportBundle: string;
+    exporting: string;
+    exportedNotice: string;
+    close: string;
   };
 }

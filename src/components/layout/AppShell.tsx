@@ -3,6 +3,8 @@ import { Bell, CalendarDays, FolderOpen, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import {
+  onFileChanged,
+  onFileDeleted,
   onIndexProgress,
   onOpenToday,
   onReminderDue,
@@ -15,6 +17,8 @@ import { useWorkspaceStore, type WorkspaceTab } from "../../stores/workspaceStor
 import type { ReminderDuePayload } from "../../types/ipc";
 import { AskAIPanel } from "../ai/AskAIPanel";
 import { TiptapEditor } from "../editor/TiptapEditor";
+import { DiagnosticsModal } from "../modals/DiagnosticsModal";
+import { NotionImportModal } from "../modals/NotionImportModal";
 import { Sidebar } from "../sidebar/Sidebar";
 import { DailyNoteView } from "../views/DailyNoteView";
 import { FolderViewContainer } from "../views/FolderViewContainer";
@@ -68,6 +72,8 @@ export function AppShell({
   const [manualPath, setManualPath] = useState("");
   const [dueReminder, setDueReminder] = useState<ReminderDuePayload | null>(null);
   const [askAiOpen, setAskAiOpen] = useState(false);
+  const [notionImportOpen, setNotionImportOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   const copy = language === "id" ? id : en;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -96,6 +102,20 @@ export function AppShell({
         onReminderDue((payload) => {
           if (!disposed) {
             setDueReminder(payload);
+          }
+        }),
+        onFileChanged((payload) => {
+          if (!disposed && payload.source === "external") {
+            void useEditorStore
+              .getState()
+              .handleExternalFileChanged(payload.relPath, payload.newHash);
+          }
+        }),
+        onFileDeleted((payload) => {
+          if (!disposed) {
+            useEditorStore
+              .getState()
+              .handleExternalFileDeleted(payload.relPath);
           }
         }),
       ]);
@@ -216,6 +236,14 @@ export function AppShell({
           onOpenSmartInput={onOpenSmartInput}
           onOpenCommandPalette={onOpenCommandPalette}
           onOpenAiSettings={onOpenAiSettings}
+          onOpenNotionImport={() => {
+            setDiagnosticsOpen(false);
+            setNotionImportOpen(true);
+          }}
+          onOpenDiagnostics={() => {
+            setNotionImportOpen(false);
+            setDiagnosticsOpen(true);
+          }}
           askAiOpen={askAiOpen}
           onToggleAskAi={() => setAskAiOpen((v) => !v)}
         />
@@ -410,6 +438,28 @@ export function AppShell({
 
       <ErrorBoundary label="Ask AI" onReset={() => setAskAiOpen(false)}>
         <AskAIPanel isOpen={askAiOpen} onClose={() => setAskAiOpen(false)} />
+      </ErrorBoundary>
+
+      <ErrorBoundary
+        label="Notion Import"
+        overlay
+        onReset={() => setNotionImportOpen(false)}
+      >
+        <NotionImportModal
+          isOpen={notionImportOpen}
+          onClose={() => setNotionImportOpen(false)}
+        />
+      </ErrorBoundary>
+
+      <ErrorBoundary
+        label="Health Diagnostics"
+        overlay
+        onReset={() => setDiagnosticsOpen(false)}
+      >
+        <DiagnosticsModal
+          isOpen={diagnosticsOpen}
+          onClose={() => setDiagnosticsOpen(false)}
+        />
       </ErrorBoundary>
     </div>
   );

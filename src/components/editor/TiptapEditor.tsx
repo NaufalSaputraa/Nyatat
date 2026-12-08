@@ -3,7 +3,6 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import {
-  AlertTriangle,
   ArrowUpRight,
   Copy,
   GripVertical,
@@ -38,8 +37,9 @@ import { useEditorStore } from "../../stores/editorStore";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { FileTreeNode } from "../../types/ipc";
-import { BacklinksPanel } from "./BacklinksPanel";
 import { InlineAIMenu } from "../ai/InlineAIMenu";
+import { ExternalConflictBanner } from "../banners/ExternalConflictBanner";
+import { BacklinksPanel } from "./BacklinksPanel";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { PageHeader } from "./PageHeader";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -258,7 +258,6 @@ export function TiptapEditor({
 }: TiptapEditorProps) {
   const session = useEditorStore((s) => s.documentsByPath[relPath]);
   const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
-  const reloadNoteFromDisk = useEditorStore((s) => s.reloadNoteFromDisk);
   const language = useWorkspaceStore((s) => s.language);
   const folderViews = useWorkspaceStore((s) => s.folderViews);
 
@@ -1375,30 +1374,7 @@ export function TiptapEditor({
         </div>
       </div>
 
-      {session?.conflict && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
-          style={{
-            borderColor: "var(--danger)",
-            backgroundColor: "var(--bg-card)",
-            color: "var(--danger)",
-          }}
-        >
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{copy.status.conflict}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void reloadNoteFromDisk(relPath)}
-            className="rounded border px-2 py-0.5 font-semibold hover:bg-[var(--bg-hover)]"
-            style={{ borderColor: "var(--danger)" }}
-          >
-            {copy.editor.reloadFromDisk}
-          </button>
-        </div>
-      )}
+      <ExternalConflictBanner relPath={relPath} />
 
       {assetError && (
         <p role="alert" className="text-xs" style={{ color: "var(--danger)" }}>

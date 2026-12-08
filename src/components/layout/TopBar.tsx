@@ -1,9 +1,11 @@
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   Bot,
   CalendarDays,
   CheckSquare,
+  FileArchive,
   FileText,
   Folder,
   Monitor,
@@ -24,6 +26,8 @@ interface TopBarProps {
   onOpenSmartInput?: () => void;
   onOpenCommandPalette?: () => void;
   onOpenAiSettings?: () => void;
+  onOpenNotionImport?: () => void;
+  onOpenDiagnostics?: () => void;
   askAiOpen?: boolean;
   onToggleAskAi?: () => void;
 }
@@ -45,6 +49,8 @@ export function TopBar({
   onOpenSmartInput,
   onOpenCommandPalette,
   onOpenAiSettings,
+  onOpenNotionImport,
+  onOpenDiagnostics,
   askAiOpen = false,
   onToggleAskAi,
 }: TopBarProps) {
@@ -290,6 +296,32 @@ export function TopBar({
           >
             <Bot className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{copy.topBar.askAi}</span>
+          </button>
+        )}
+
+        {onOpenNotionImport && (
+          <button
+            type="button"
+            onClick={onOpenNotionImport}
+            aria-label={copy.topBar.importNotion}
+            title={copy.topBar.importNotion}
+            data-testid="topbar-notion-import-button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <FileArchive className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+
+        {onOpenDiagnostics && (
+          <button
+            type="button"
+            onClick={onOpenDiagnostics}
+            aria-label={copy.topBar.diagnostics}
+            title={copy.topBar.diagnostics}
+            data-testid="topbar-diagnostics-button"
+            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          >
+            <Activity className="h-4 w-4" aria-hidden="true" />
           </button>
         )}
 

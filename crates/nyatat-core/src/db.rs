@@ -4,7 +4,10 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
-use rusqlite::{params, params_from_iter, types::Value as SqlValue, Connection, ErrorCode, OptionalExtension};
+use rusqlite::{
+    params, params_from_iter, types::Value as SqlValue, Connection, ErrorCode, OptionalExtension,
+    TransactionBehavior,
+};
 
 use crate::error::AppError;
 use crate::fs_ops::sha256_hex;
@@ -612,7 +615,11 @@ impl IndexDb {
         is_initial_scan: bool,
     ) -> Result<String, AppError> {
         let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().map_err(map_db_err)?;
+        // Acquire WAL write lock upfront so busy_timeout waits cleanly instead of failing
+        // immediately on a read-to-write snapshot upgrade (SQLITE_BUSY).
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_db_err)?;
 
         let candidate_id = extract_frontmatter_string(&parsed.frontmatter, &["id"])
             .unwrap_or_else(|| sha256_hex(rel_path));
@@ -870,7 +877,9 @@ impl IndexDb {
     /// Deletes a page and its FTS5 entry by relative path.
     pub fn delete_page_by_rel_path(&self, rel_path: &str) -> Result<(), AppError> {
         let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().map_err(map_db_err)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_db_err)?;
         let existing_id: Option<String> = tx
             .query_row(
                 "SELECT id FROM pages WHERE rel_path = ?1",
@@ -1192,7 +1201,9 @@ impl IndexDb {
         let window_start = now_dt - Duration::minutes(REMINDER_GRACE_MINUTES);
 
         let mut conn = self.lock_conn()?;
-        let tx = conn.transaction().map_err(map_db_err)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(map_db_err)?;
 
         let mut due_page_ids = Vec::new();
         let mut due_task_ids = Vec::new();

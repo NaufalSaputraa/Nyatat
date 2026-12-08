@@ -2801,6 +2801,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nyatat-mcp"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "dunce",
+ "nyatat-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "objc2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

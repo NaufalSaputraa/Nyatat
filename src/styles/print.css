@@ -31,7 +31,6 @@
   /* Hide app chrome, sidebars, drawers, split pane, floating menus, and UI buttons */
   .nyatat-no-print,
   aside,
-  header,
   nav,
   button,
   [data-testid="side-peek-drawer"],
@@ -73,6 +72,10 @@
   }
 
   /* Clean typography & input rendering for printed note title */
+  [data-testid="nyatat-editor"] > header {
+    display: flex !important;
+  }
+
   [data-testid="nyatat-editor"] input {
     border: none !important;
     background: transparent !important;

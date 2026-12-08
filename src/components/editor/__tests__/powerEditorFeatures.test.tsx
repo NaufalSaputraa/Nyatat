@@ -305,5 +305,35 @@ describe("Phase 3 Task 7: MiniTOC, Split View, and Export PDF", () => {
     fireEvent.keyDown(window, { key: "p", ctrlKey: true });
     expect(printSpy).toHaveBeenCalledTimes(2);
     printSpy.mockRestore();
+
+    // Verify TopBar header is marked non-printable while PageHeader remains printable
+    const topBarHeader = document.querySelector("header.nyatat-no-print");
+    expect(topBarHeader).not.toBeNull();
+    const pageHeader = screen
+      .getByTestId("nyatat-editor")
+      .querySelector("header");
+    expect(pageHeader).not.toBeNull();
+    expect(pageHeader).not.toHaveClass("nyatat-no-print");
+    expect(within(pageHeader as HTMLElement).getByDisplayValue("Main Note")).toBeInTheDocument();
+
+    const nodeFs = (await import(/* @vite-ignore */ `${"node:"}fs`)) as {
+      readFileSync: (file: string, encoding: string) => string;
+    };
+    const nodePath = (await import(/* @vite-ignore */ `${"node:"}path`)) as {
+      resolve: (...segments: string[]) => string;
+    };
+    const cwd = (
+      globalThis as unknown as { process: { cwd: () => string } }
+    ).process.cwd();
+    const printCss = nodeFs.readFileSync(
+      nodePath.resolve(cwd, "src", "styles", "print.css"),
+      "utf8"
+    );
+
+    // Ensure bare `header,` is not globally hidden inside @media print
+    expect(printCss).toMatch(/@media\s+print/);
+    expect(printCss).not.toMatch(/^\s*header,\s*$/m);
+    expect(printCss).toMatch(/\.nyatat-no-print/);
+    expect(printCss).toMatch(/\[data-testid="nyatat-editor"\]\s*>\s*header/);
   });
 });

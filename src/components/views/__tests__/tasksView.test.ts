@@ -935,4 +935,65 @@ describe("Task 8 Views: FolderView, KanbanBoard, VirtualAllTasksView, DailyNoteV
       expect(useTaskStore.getState().error).toBeNull();
     });
   });
+
+  it("Scenario #20: virtualizes 2,100 tasks across Today/Upcoming/No Date so only the visible window mounts in DOM", () => {
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+      now.getDate()
+    ).padStart(2, "0")}`;
+    const future = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+    const upcomingStr = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(future.getDate()).padStart(2, "0")}`;
+
+    const totalTasks = 2100;
+    const bulkTasks: TaskItem[] = Array.from({ length: totalTasks }, (_, idx) => {
+      const bucket = idx % 3;
+      const dueDate =
+        bucket === 0 ? todayStr : bucket === 1 ? upcomingStr : null;
+      return makeTask({
+        pageId: `scale-p-${idx}`,
+        relPath: `Tasks/Scale-${idx}.md`,
+        pageTitle: `Scale ${idx}`,
+        title: `Scale Task #${idx}`,
+        status: "To Do",
+        isDone: false,
+        dueDate,
+        contentHash: `SH-${idx}`,
+      });
+    });
+
+    useTaskStore.setState({ tasks: bulkTasks });
+    render(React.createElement(VirtualAllTasksView));
+
+    const scrollContainer = screen.getByTestId("all-tasks-scroll");
+    Object.defineProperty(scrollContainer, "clientHeight", {
+      value: 600,
+      configurable: true,
+    });
+    Object.defineProperty(scrollContainer, "clientWidth", {
+      value: 800,
+      configurable: true,
+    });
+    fireEvent(window, new Event("resize"));
+
+    // Verify all 2,100 tasks are tracked in store & header count, while DOM stays strictly virtualized.
+    expect(screen.getByTestId("virtual-all-tasks-view")).toHaveTextContent("2100");
+    const todayHeader = screen.getByTestId("task-group-today");
+    expect(todayHeader).toHaveTextContent("700");
+
+    const mountedRows = screen.getAllByTestId("all-tasks-row");
+    expect(mountedRows.length).toBeGreaterThan(0);
+    expect(mountedRows.length).toBeLessThan(60);
+
+    // Distant groups (Upcoming at row ~701) are not mounted at scrollTop=0.
+    expect(screen.queryByTestId("task-group-upcoming")).not.toBeInTheDocument();
+
+    // Virtualizer spacer should span all 2,100+ rows (~113k px).
+    const innerCanvas = scrollContainer.firstElementChild as HTMLElement | null;
+    expect(innerCanvas).not.toBeNull();
+    const totalHeightPx = Number.parseInt(innerCanvas?.style.height ?? "0", 10);
+    expect(totalHeightPx).toBeGreaterThan(100_000);
+  });
 });

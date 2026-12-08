@@ -9,7 +9,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![Tiptap](https://img.shields.io/badge/Tiptap-v3%20%40tiptap%2Fmarkdown-111827)](https://tiptap.dev/)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Phase](https://img.shields.io/badge/Status-Phase%201%20%26%202%20Complete-C2410C)](#-roadmap)
+[![Phase](https://img.shields.io/badge/Status-Phase%201%2C%202%20%26%203%20Complete-15803D)](#-roadmap)
 
 </div>
 
@@ -23,7 +23,7 @@
 
 ---
 
-## Shipped Features (Phase 1 & Phase 2)
+## Shipped Features (Phase 1, Phase 2 & Phase 3)
 
 ### Visual Block Editor & Writing Ergonomics
 - **Tiptap v3 + `@tiptap/markdown`:** Seamless WYSIWYG block editing with verified **2× Markdown round-trip idempotency**.
@@ -51,6 +51,13 @@
 - **3 Providers in Rust:** **Gemini**, **OpenAI-compatible**, and **Ollama** streaming over Tauri `Channel`s.
 - **OS Keyring + Local-Only Lock:** API keys live in your OS credential store (`keyring`, never in workspace files or logs). Enabling **Local-Only Lock** blocks any non-loopback endpoint (`localhost`, `127.0.0.1`, `::1`) with `NETWORK_BLOCKED` before network I/O.
 - **Strict Opt-In `Ask AI` & Inline `/ai`:** Cloud providers default workspace RAG to `OFF` (opt-in via `+ Active Note`, `@Note`, `@Folder` chips), respect `.nyatatignore` (`IGNORED_PATH`), and `/ai` streams into a **Diff Preview** with an automatic `pre_ai` snapshot before applying.
+
+### Power Features, Live Watcher, Migration & MCP (Phase 3)
+- **Live 300 ms FS Watcher & `ExternalConflictBanner`:** Hash-aware self-write suppression auto-reloads clean notes when edited externally and prompts a `Reload` / `Keep Mine` / `Save As Copy` banner (with automatic `pre_conflict` snapshot) when dirty.
+- **1-Click Notion ZIP Importer:** Converts Notion Markdown & CSV exports inside `nyatat-core` (`importer.rs`) with 32-hex UUID stripping, CSV-to-Markdown table conversion, content-addressed `assets/<hash16>.<ext>`, `[[Wiki-links]]` rewriting, and zip-slip / size-cap guards.
+- **Read-Write `nyatat-mcp` Server (`crates/nyatat-mcp/`):** Stdio JSON-RPC 2.0 MCP server sharing `nyatat-core` with 7 tools, `.nyatatignore` + symlink guards, and `TransactionBehavior::Immediate` concurrent SQLite WAL access.
+- **Lazy Global Quick Capture (`Ctrl+Alt+N` / `Cmd+Opt+N`):** Isolated `quick-capture.html` window locked down via runtime `AppManifest` + window-label ACLs to 4 IPC commands.
+- **Offline KaTeX Math, Callouts, `MiniTOC`, Split View & Print PDF:** Bundled offline KaTeX (`@tiptap/extension-mathematics`) with prose-`$` safety, `NyatatCallout` (`> [!NOTE|TIP|WARNING|IMPORTANT|CAUTION]`), floating `MiniTOC`, dual-pane Split View, clean `print.css` PDF export (`Ctrl+P`), and `DiagnosticsModal` health/bundle export.
 
 ---
 
@@ -87,6 +94,8 @@ flowchart LR
 | Find / Replace in Note | `Ctrl+F` / `Ctrl+H` | `Cmd+F` / `Cmd+H` | Editor (`Doc` & `Raw`) |
 | Toggle Sidebar / `Doc \| Raw` | `Ctrl+\` / `Ctrl+E` | `Cmd+\` / `Cmd+E` | Global in app |
 | Tab History Back / Forward | `Alt+←` / `Alt+→` | `Cmd+[` / `Cmd+]` | Global in app |
+| Global Quick Capture (OS-wide) | `Ctrl+Alt+N` | `Cmd+Opt+N` | OS-wide |
+| Export PDF (Print) | `Ctrl+P` | `Cmd+P` | Global in app |
 | Task Actions (`New/Nav/Status/Prio/Select`) | `C`, `J`/`K`, `S`, `P`, `X` | `C`, `J`/`K`, `S`, `P`, `X` | `All Tasks` (non-editing) |
 
 ---
@@ -96,8 +105,9 @@ flowchart LR
 ```text
 Nyatat/
 ├── crates/
-│   └── nyatat-core/       # Shared Rust core (fs_ops, parser, smart_input, snapshots, db)
-├── src-tauri/             # Tauri v2 shell, IPC commands, nyatat-asset protocol, AI, tray, reminder ticker
+│   ├── nyatat-core/       # Shared Rust core (fs_ops, parser, smart_input, snapshots, db, importer)
+│   └── nyatat-mcp/        # Read-write stdio JSON-RPC 2.0 MCP server sharing nyatat-core
+├── src-tauri/             # Tauri v2 shell, IPC commands, nyatat-asset protocol, AI, watcher, quick capture, tray
 ├── src/                   # React 19 + TypeScript + Tailwind v4 + Zustand + Tiptap v3 UI
 └── docs/superpowers/      # Architecture design spec & phased implementation plans
 ```
@@ -135,7 +145,7 @@ pnpm test
 pnpm run build
 ```
 
-Current baseline on `main`: **69 Rust unit & integration tests** + **78 Vitest frontend tests** passing with **0 Clippy warnings** and **0 TypeScript errors**.
+Current baseline on `main`: **91 Rust unit & integration tests** + **94 Vitest frontend tests** passing with **0 Clippy warnings** and **0 TypeScript errors**.
 
 ---
 
@@ -145,6 +155,6 @@ Current baseline on `main`: **69 Rust unit & integration tests** + **78 Vitest f
 |---|---|---|
 | **Phase 1: Daily Driver Core** | Cargo workspace, BYOF guards, Zero-Egress CSP, `nyatat-asset`, SQLite WAL + FTS5, Tiptap v3 block editor, Folder Views (`List \| Table \| Kanban`), `All Tasks`, `Today` Daily Notes, Smart Input Tier 1, 30s Reminders, System Tray | ✅ Complete |
 | **Phase 2: BYOK AI, Snapshots & Graph** | `zstd` Local Snapshots + Diff Restore, `[[Wiki-links]]` + `BacklinksPanel`, `Convert to Task`, BYOK AI streaming (Gemini / OpenAI / Ollama) + OS Keyring + Local-Only Lock, Smart Input Tier 2, Inline `/ai` Diff Preview, Strict Opt-In `Ask AI` + `.nyatatignore` | ✅ Complete |
-| **Phase 3: Power Features, Migration & MCP** | Live 300 ms FS Watcher + `ExternalConflictBanner`, 1-Click Notion ZIP Importer, `nyatat-mcp` stdio server, offline KaTeX + Callouts, `MiniTOC`, Split View, Print PDF, Global Quick Capture (`Ctrl+Alt+N`), Diagnostics Panel | 🚧 Planned ([Phase 3 Plan](docs/superpowers/plans/2026-12-08-nyatat-phase-3-power-watcher-mcp.md)) |
+| **Phase 3: Power Features, Migration & MCP** | Live 300 ms FS Watcher + `ExternalConflictBanner`, 1-Click Notion ZIP Importer, `nyatat-mcp` stdio server, offline KaTeX + Callouts, `MiniTOC`, Split View, Print PDF, Global Quick Capture (`Ctrl+Alt+N`), Diagnostics Panel | ✅ Complete |
 
 See [2026-11-30-nyatat-design.md](docs/superpowers/specs/2026-11-30-nyatat-design.md) for the full architecture specification.

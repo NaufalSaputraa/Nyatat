@@ -1,9 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "quick-capture",
-  "description": "Minimal capability for the quick-capture window",
+  "description": "Least-privilege capability for the quick-capture window",
   "windows": ["quick-capture"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-focus"
   ]
 }

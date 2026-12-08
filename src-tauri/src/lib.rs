@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod commands;
+pub mod quick_capture;
 pub mod reminder;
 pub mod state;
 pub mod watcher;
@@ -187,8 +188,7 @@ fn setup_tray(app: &AppHandle) -> Result<(), tauri::Error> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "tray_open" => show_main_window(app),
             "tray_smart_input" => {
-                show_main_window(app);
-                let _ = app.emit("nyatat://open-smart-input", ());
+                quick_capture::open_or_focus_quick_capture(app);
             }
             "tray_today" => {
                 show_main_window(app);
@@ -225,10 +225,15 @@ struct LogGuard(#[allow(dead_code)] std::sync::Mutex<Option<WorkerGuard>>);
 /// Configures and runs the Nyatat Tauri application.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    }
+    builder
         .setup(|app| {
             let cache_base = app
                 .path()
@@ -246,10 +251,18 @@ pub fn run() {
             app.manage(LogGuard(std::sync::Mutex::new(guard)));
             app.manage(AppState::new(app_cache_root, app_config_root));
             setup_tray(app.handle())?;
+            quick_capture::register_quick_capture_shortcut(app.handle());
             reminder::spawn_reminder_ticker(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == quick_capture::QUICK_CAPTURE_WINDOW_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                return;
+            }
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     let minimize = window

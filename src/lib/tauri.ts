@@ -397,6 +397,10 @@ export function onOpenSmartInput(handler: () => void): Promise<UnlistenFn> {
   return safeListen<void>("nyatat://open-smart-input", () => handler());
 }
 
+export function onQuickCaptureOpen(handler: () => void): Promise<UnlistenFn> {
+  return safeListen<void>("nyatat://quick-capture-open", () => handler());
+}
+
 export function onOpenToday(handler: () => void): Promise<UnlistenFn> {
   return safeListen<void>("nyatat://open-today", () => handler());
 }

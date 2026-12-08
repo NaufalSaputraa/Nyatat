@@ -12,4 +12,12 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        quickCapture: "quick-capture.html",
+      },
+    },
+  },
 });

@@ -32,6 +32,7 @@ export interface SmartInputModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCaptured?: (createdPaths: string[]) => void;
+  embedded?: boolean;
 }
 
 interface Tier2ItemState {
@@ -181,6 +182,7 @@ export function SmartInputModal({
   isOpen,
   onClose,
   onCaptured,
+  embedded = false,
 }: SmartInputModalProps) {
   const language = useWorkspaceStore((s) => s.language);
   const copy = language === "id" ? id : en;
@@ -433,59 +435,55 @@ export function SmartInputModal({
     ? checkedTier2Count > 0 && !isSubmitting && !isAiParsing
     : Boolean(text.trim() || preview) && !isSubmitting && !isAiParsing;
 
-  return (
+  const dialogBody = (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={headingId}
+      className={
+        embedded
+          ? "flex min-h-screen w-full flex-col"
+          : "w-full max-w-xl rounded-xl border shadow-2xl"
+      }
+      style={{
+        borderColor: embedded ? undefined : "var(--border-strong)",
+        backgroundColor: "var(--bg-elevated)",
+        color: "var(--text-primary)",
       }}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={headingId}
-        className="w-full max-w-xl rounded-xl border shadow-2xl"
-        style={{
-          borderColor: "var(--border-strong)",
-          backgroundColor: "var(--bg-elevated)",
-          color: "var(--text-primary)",
-        }}
+        className="flex items-center justify-between border-b px-4 py-3"
+        style={{ borderColor: "var(--border-subtle)" }}
       >
-        <div
-          className="flex items-center justify-between border-b px-4 py-3"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles
-              className="h-4 w-4 shrink-0"
-              style={{ color: "var(--accent)" }}
-              aria-hidden="true"
-            />
-            <div>
-              <h2 id={headingId} className="text-sm font-semibold">
-                {copy.smartInput.title}
-              </h2>
-              <p
-                className="text-[11px]"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {copy.smartInput.subtitle}
-              </p>
-            </div>
+        <div className="flex items-center gap-2">
+          <Sparkles
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--accent)" }}
+            aria-hidden="true"
+          />
+          <div>
+            <h2 id={headingId} className="text-sm font-semibold">
+              {copy.smartInput.title}
+            </h2>
+            <p
+              className="text-[11px]"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              {copy.smartInput.subtitle}
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={copy.smartInput.cancel}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
         </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={copy.smartInput.cancel}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-4">
           <div className="flex items-center gap-2">
@@ -978,6 +976,22 @@ export function SmartInputModal({
           </div>
         </form>
       </div>
+  );
+
+  if (embedded) {
+    return dialogBody;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      {dialogBody}
     </div>
   );
 }

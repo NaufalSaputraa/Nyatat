@@ -121,7 +121,14 @@ export const en = {
     blockCodeBlock: "Code Block",
     blockTable: "Table",
     blockBlockquote: "Quote",
+    blockCallout: "Callout",
+    blockMath: "Math Block",
     blockDivider: "Divider",
+    mathEditTitle: "Edit LaTeX",
+    mathPlaceholder: "Enter LaTeX expression...",
+    mathApply: "Apply",
+    mathDelete: "Delete",
+    mathCancel: "Cancel",
     untitled: "Untitled",
     titlePlaceholder: "Untitled",
     chooseIcon: "Choose page icon",
@@ -498,7 +505,14 @@ export interface Translations {
     blockCodeBlock: string;
     blockTable: string;
     blockBlockquote: string;
+    blockCallout: string;
+    blockMath: string;
     blockDivider: string;
+    mathEditTitle: string;
+    mathPlaceholder: string;
+    mathApply: string;
+    mathDelete: string;
+    mathCancel: string;
     untitled: string;
     titlePlaceholder: string;
     chooseIcon: string;

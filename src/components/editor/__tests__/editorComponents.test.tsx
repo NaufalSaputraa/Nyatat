@@ -15,6 +15,26 @@ import { WikiLinkAutocomplete } from "../WikiLinkAutocomplete";
 import { useTaskStore } from "../../../stores/taskStore";
 import { en } from "../../../i18n/en";
 
+if (typeof Range !== "undefined") {
+  if (!Range.prototype.getClientRects) {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  }
+  if (!Range.prototype.getBoundingClientRect) {
+    Range.prototype.getBoundingClientRect = () =>
+      ({
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+  }
+}
+
 vi.mock("../../../lib/tauri", async () => {
   const actual = await vi.importActual<typeof import("../../../lib/tauri")>(
     "../../../lib/tauri"
@@ -790,5 +810,67 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
 
     // Hovering an unrelated paragraph does not fall back to cursor Task A
     expect(findTaskItemInfoAtSelection(capturedEditor!, paragraphPos)).toBeNull();
+  });
+
+  it("SlashMenu exposes Callout & Math Block commands and TiptapEditor edits clicked KaTeX node", async () => {
+    const allItems = buildSlashCommands(en);
+    const calloutMatches = filterSlashCommands(allItems, "callout");
+    expect(calloutMatches).toHaveLength(1);
+    expect(calloutMatches[0].id).toBe("callout");
+
+    const mathMatches = filterSlashCommands(allItems, "math");
+    expect(mathMatches).toHaveLength(1);
+    expect(mathMatches[0].id).toBe("mathBlock");
+
+    const doc = makeDoc({
+      bodyMarkdown: "> [!NOTE]\n> Callout body\n\nInline $E = mc^2$ here.",
+    });
+    useEditorStore.getState().setActiveDocument(doc);
+
+    let capturedEditor: Editor | null = null;
+    const { container } = render(
+      <TiptapEditor
+        relPath={doc.relPath}
+        onEditorReady={(ed) => {
+          capturedEditor = ed;
+        }}
+      />
+    );
+    await waitFor(() => expect(capturedEditor).not.toBeNull());
+
+    const calloutEl = container.querySelector('[data-type="callout"][data-callout-type="NOTE"]');
+    expect(calloutEl).not.toBeNull();
+
+    const inlineMathEl = container.querySelector('[data-type="inline-math"]') as HTMLElement | null;
+    expect(inlineMathEl).not.toBeNull();
+    fireEvent.click(inlineMathEl!);
+
+    const mathDialog = await screen.findByTestId("math-editor-popover");
+    expect(mathDialog).toBeInTheDocument();
+
+    const textarea = screen.getByRole("textbox", { name: /edit latex/i }) as HTMLTextAreaElement;
+    expect(textarea.value).toBe("E = mc^2");
+    fireEvent.change(textarea, { target: { value: "a^2 + b^2 = c^2" } });
+    fireEvent.click(screen.getByRole("button", { name: /apply/i }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("math-editor-popover")).not.toBeInTheDocument();
+      const pending =
+        useEditorStore.getState().documentsByPath[doc.relPath]?.pendingBodyMarkdown ?? "";
+      expect(pending).toContain("$a^2 + b^2 = c^2$");
+    });
+
+    // Execute Math Block slash command directly on editor
+    act(() => {
+      const endPos = capturedEditor!.state.doc.content.size;
+      capturedEditor!.commands.setTextSelection(endPos);
+      mathMatches[0].run(capturedEditor!, { from: endPos, to: endPos });
+    });
+
+    await waitFor(() => {
+      const pending =
+        useEditorStore.getState().documentsByPath[doc.relPath]?.pendingBodyMarkdown ?? "";
+      expect(pending).toContain("$$\nE = mc^2\n$$");
+    });
   });
 });

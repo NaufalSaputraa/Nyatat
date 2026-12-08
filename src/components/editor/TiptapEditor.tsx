@@ -313,6 +313,19 @@ export function TiptapEditor({
     range: { from: 0, to: 0 },
     position: { top: 120, left: 80 },
   });
+  const [mathEditor, setMathEditor] = useState<{
+    isOpen: boolean;
+    kind: "inlineMath" | "blockMath";
+    pos: number;
+    latex: string;
+    position: { top: number; left: number };
+  }>({
+    isOpen: false,
+    kind: "blockMath",
+    pos: -1,
+    latex: "",
+    position: { top: 120, left: 80 },
+  });
 
   const [hoveredBlock, setHoveredBlock] = useState<{
     node: ProseMirrorNode | null;
@@ -466,6 +479,25 @@ export function TiptapEditor({
   );
   const openInlineAiAtRef = useRef(openInlineAiAt);
   openInlineAiAtRef.current = openInlineAiAt;
+
+  const openMathEditor = useCallback(
+    (kind: "inlineMath" | "blockMath", latex: string, pos: number) => {
+      const activeEditor = editorRef.current;
+      const position = activeEditor
+        ? resolveCaretCoords(activeEditor, pos)
+        : { top: 120, left: 80 };
+      setMathEditor({
+        isOpen: true,
+        kind,
+        pos,
+        latex,
+        position,
+      });
+    },
+    []
+  );
+  const openMathEditorRef = useRef(openMathEditor);
+  openMathEditorRef.current = openMathEditor;
 
   const allSlashCommands = useMemo(() => {
     const base = [
@@ -665,6 +697,18 @@ export function TiptapEditor({
     () =>
       createNyatatExtensions({
         placeholder: copy.editor.slashPlaceholder,
+        onInlineMathClick: (node, pos) =>
+          openMathEditorRef.current(
+            "inlineMath",
+            String(node.attrs?.latex ?? ""),
+            pos
+          ),
+        onBlockMathClick: (node, pos) =>
+          openMathEditorRef.current(
+            "blockMath",
+            String(node.attrs?.latex ?? ""),
+            pos
+          ),
       }),
     [copy.editor.slashPlaceholder]
   );
@@ -917,6 +961,7 @@ export function TiptapEditor({
     setInlineAiState((prev) =>
       prev.isOpen ? { ...prev, isOpen: false } : prev
     );
+    setMathEditor((prev) => (prev.isOpen ? { ...prev, isOpen: false } : prev));
   }, [closeSlashMenu, closeWikiLinkMenu, relPath]);
 
   // Dismiss block actions menu on outside click or Escape
@@ -985,6 +1030,7 @@ export function TiptapEditor({
         closeSlashMenu();
         setSelectionInfo(null);
         setInlineAiState((s) => (s.isOpen ? { ...s, isOpen: false } : s));
+        setMathEditor((s) => (s.isOpen ? { ...s, isOpen: false } : s));
         return "raw";
       }
       if (editor) {
@@ -1227,6 +1273,43 @@ export function TiptapEditor({
     setInlineAiState((prev) => ({ ...prev, isOpen: false }));
     setSelectionInfo(null);
   };
+
+  const handleDeleteMathNode = useCallback(() => {
+    if (!editor || mathEditor.pos < 0) {
+      return;
+    }
+    if (mathEditor.kind === "inlineMath") {
+      editor.chain().focus().deleteInlineMath({ pos: mathEditor.pos }).run();
+    } else {
+      editor.chain().focus().deleteBlockMath({ pos: mathEditor.pos }).run();
+    }
+    setMathEditor((prev) => ({ ...prev, isOpen: false }));
+  }, [editor, mathEditor.kind, mathEditor.pos]);
+
+  const handleApplyMathEdit = useCallback(() => {
+    if (!editor || mathEditor.pos < 0) {
+      return;
+    }
+    const trimmed = mathEditor.latex.trim();
+    if (!trimmed) {
+      handleDeleteMathNode();
+      return;
+    }
+    if (mathEditor.kind === "inlineMath") {
+      editor
+        .chain()
+        .focus()
+        .updateInlineMath({ latex: trimmed, pos: mathEditor.pos })
+        .run();
+    } else {
+      editor
+        .chain()
+        .focus()
+        .updateBlockMath({ latex: trimmed, pos: mathEditor.pos })
+        .run();
+    }
+    setMathEditor((prev) => ({ ...prev, isOpen: false }));
+  }, [editor, handleDeleteMathNode, mathEditor.kind, mathEditor.latex, mathEditor.pos]);
 
   if (!doc) {
     return (
@@ -1583,6 +1666,18 @@ export function TiptapEditor({
                       role="menuitem"
                       onClick={() =>
                         handleTurnInto((ed) =>
+                          ed.chain().toggleCallout({ calloutType: "NOTE" }).run()
+                        )
+                      }
+                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                    >
+                      {copy.editor.blockCallout}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() =>
+                        handleTurnInto((ed) =>
                           ed.chain().toggleCodeBlock().run()
                         )
                       }
@@ -1683,6 +1778,103 @@ export function TiptapEditor({
               setInlineAiState((prev) => ({ ...prev, isOpen: false }))
             }
           />
+
+          {editor && mathEditor.isOpen && (
+            <div
+              role="dialog"
+              aria-label={copy.editor.mathEditTitle}
+              data-testid="math-editor-popover"
+              className="fixed z-30 w-80 rounded-lg border p-3 shadow-lg"
+              style={{
+                top: `${mathEditor.position.top}px`,
+                left: `${mathEditor.position.left}px`,
+                borderColor: "var(--border-strong)",
+                backgroundColor: "var(--bg-elevated)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold">
+                  {copy.editor.mathEditTitle}
+                </span>
+                <button
+                  type="button"
+                  aria-label={copy.editor.mathCancel}
+                  onClick={() =>
+                    setMathEditor((prev) => ({ ...prev, isOpen: false }))
+                  }
+                  className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <textarea
+                aria-label={copy.editor.mathEditTitle}
+                placeholder={copy.editor.mathPlaceholder}
+                rows={mathEditor.kind === "blockMath" ? 3 : 2}
+                value={mathEditor.latex}
+                autoFocus
+                onChange={(e) =>
+                  setMathEditor((prev) => ({ ...prev, latex: e.target.value }))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setMathEditor((prev) => ({ ...prev, isOpen: false }));
+                  } else if (
+                    e.key === "Enter" &&
+                    (mathEditor.kind === "inlineMath" || e.ctrlKey || e.metaKey)
+                  ) {
+                    e.preventDefault();
+                    handleApplyMathEdit();
+                  }
+                }}
+                className="w-full rounded-md border px-2 py-1.5 font-mono text-xs focus:outline-none"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--bg-canvas)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <div className="mt-2 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={handleDeleteMathNode}
+                  className="rounded px-2 py-1 text-xs hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--danger)" }}
+                >
+                  {copy.editor.mathDelete}
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMathEditor((prev) => ({ ...prev, isOpen: false }))
+                    }
+                    className="rounded border px-2.5 py-1 text-xs hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    {copy.editor.mathCancel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyMathEdit}
+                    className="rounded px-2.5 py-1 text-xs font-medium"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {copy.editor.mathApply}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <textarea

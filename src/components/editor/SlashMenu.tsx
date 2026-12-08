@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowUpRight,
   CheckSquare,
   ChevronRightSquare,
@@ -11,6 +12,7 @@ import {
   Minus,
   Pilcrow,
   Quote,
+  Sigma,
   Sparkles,
   Table2,
 } from "lucide-react";
@@ -113,6 +115,22 @@ export function buildSlashCommands(copy: Translations): SlashCommandItem[] {
       keywords: ["quote", "blockquote", "kutipan"],
       icon: <Quote className="h-4 w-4" aria-hidden="true" />,
       run: (editor, range) => clearRange(editor, range).toggleBlockquote().run(),
+    },
+    {
+      id: "callout",
+      label: copy.editor.blockCallout,
+      keywords: ["callout", "note", "warning", "tip", "admonition", "info", "peringatan"],
+      icon: <AlertCircle className="h-4 w-4" aria-hidden="true" />,
+      run: (editor, range) =>
+        clearRange(editor, range).setCallout({ calloutType: "NOTE" }).run(),
+    },
+    {
+      id: "mathBlock",
+      label: copy.editor.blockMath,
+      keywords: ["math", "katex", "latex", "equation", "formula", "matematika", "rumus"],
+      icon: <Sigma className="h-4 w-4" aria-hidden="true" />,
+      run: (editor, range) =>
+        clearRange(editor, range).insertBlockMath({ latex: "E = mc^2" }).run(),
     },
     {
       id: "divider",

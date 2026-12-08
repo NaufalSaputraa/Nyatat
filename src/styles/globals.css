@@ -283,6 +283,130 @@ body,
   margin: 0.5rem 0;
 }
 
+/* Callout blocks (Calm Precision v2, WCAG 2.2 AA contrast) */
+.nyatat-editor-prose .nyatat-callout {
+  --callout-border: #1D4ED8;
+  --callout-bg: rgba(29, 78, 216, 0.06);
+  --callout-label: #1E40AF;
+  border-left: 3px solid var(--callout-border);
+  background-color: var(--callout-bg);
+  border-radius: 6px;
+  padding: 0.65rem 0.9rem;
+  margin: 0.75rem 0;
+  color: var(--text-primary);
+}
+
+.nyatat-editor-prose .nyatat-callout::before {
+  content: attr(data-callout-label);
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--callout-label);
+  margin-bottom: 0.25rem;
+}
+
+.nyatat-editor-prose .nyatat-callout > :first-child {
+  margin-top: 0;
+}
+
+.nyatat-editor-prose .nyatat-callout > :last-child {
+  margin-bottom: 0;
+}
+
+.nyatat-editor-prose .nyatat-callout-tip {
+  --callout-border: #15803D;
+  --callout-bg: rgba(21, 128, 61, 0.06);
+  --callout-label: #166534;
+}
+
+.nyatat-editor-prose .nyatat-callout-warning {
+  --callout-border: #B45309;
+  --callout-bg: rgba(180, 83, 9, 0.07);
+  --callout-label: #92400E;
+}
+
+.nyatat-editor-prose .nyatat-callout-important {
+  --callout-border: #6D28D9;
+  --callout-bg: rgba(109, 40, 217, 0.06);
+  --callout-label: #5B21B6;
+}
+
+.nyatat-editor-prose .nyatat-callout-caution {
+  --callout-border: #B91C1C;
+  --callout-bg: rgba(185, 28, 28, 0.06);
+  --callout-label: #991B1B;
+}
+
+[data-theme="dark"] .nyatat-editor-prose .nyatat-callout {
+  --callout-border: #60A5FA;
+  --callout-bg: rgba(96, 165, 250, 0.11);
+  --callout-label: #93C5FD;
+}
+
+[data-theme="dark"] .nyatat-editor-prose .nyatat-callout-tip {
+  --callout-border: #4ADE80;
+  --callout-bg: rgba(74, 222, 128, 0.11);
+  --callout-label: #86EFAC;
+}
+
+[data-theme="dark"] .nyatat-editor-prose .nyatat-callout-warning {
+  --callout-border: #FBBF24;
+  --callout-bg: rgba(251, 191, 36, 0.11);
+  --callout-label: #FCD34D;
+}
+
+[data-theme="dark"] .nyatat-editor-prose .nyatat-callout-important {
+  --callout-border: #A78BFA;
+  --callout-bg: rgba(167, 139, 250, 0.11);
+  --callout-label: #C4B5FD;
+}
+
+[data-theme="dark"] .nyatat-editor-prose .nyatat-callout-caution {
+  --callout-border: #F87171;
+  --callout-bg: rgba(248, 113, 113, 0.11);
+  --callout-label: #FCA5A5;
+}
+
+/* Offline KaTeX Math nodes */
+.nyatat-editor-prose .tiptap-mathematics-render[data-type="inline-math"] {
+  display: inline-block;
+  border-radius: 4px;
+  padding: 0.02em 0.18em;
+  transition: background-color 0.12s ease;
+}
+
+.nyatat-editor-prose .tiptap-mathematics-render[data-type="block-math"] {
+  margin: 0.75rem 0;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background-color: var(--bg-sidebar);
+  overflow-x: auto;
+  text-align: center;
+}
+
+.nyatat-editor-prose .tiptap-mathematics-render--editable {
+  cursor: pointer;
+}
+
+.nyatat-editor-prose .tiptap-mathematics-render--editable:hover {
+  background-color: var(--bg-hover);
+}
+
+.nyatat-editor-prose .tiptap-mathematics-render.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.nyatat-editor-prose .inline-math-error,
+.nyatat-editor-prose .block-math-error {
+  color: var(--danger);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+
 /* Toggle Details block */
 .nyatat-editor-prose [data-type="details"] {
   display: flex;

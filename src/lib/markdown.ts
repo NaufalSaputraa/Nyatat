@@ -3,6 +3,7 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import { Details, DetailsContent, DetailsSummary } from "@tiptap/extension-details";
 import Image, { inputRegex as imageInputRegex } from "@tiptap/extension-image";
 import Link from "@tiptap/extension-link";
+import { BlockMath, InlineMath } from "@tiptap/extension-mathematics";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table, TableCell, TableHeader, TableRow, renderTableToMarkdown } from "@tiptap/extension-table";
 import { TaskItem } from "@tiptap/extension-task-item";
@@ -1073,10 +1074,472 @@ const NyatatMarkdown = Markdown.extend({
   },
 });
 
+export type CalloutType = "NOTE" | "TIP" | "WARNING" | "IMPORTANT" | "CAUTION";
+
+const CALLOUT_TYPES = new Set<CalloutType>([
+  "NOTE",
+  "TIP",
+  "WARNING",
+  "IMPORTANT",
+  "CAUTION",
+]);
+
+const CALLOUT_LABELS: Record<CalloutType, string> = {
+  NOTE: "Note",
+  TIP: "Tip",
+  WARNING: "Warning",
+  IMPORTANT: "Important",
+  CAUTION: "Caution",
+};
+
+const CALLOUT_HEADER_LINE_REGEX =
+  /^ {0,3}>[ \t]*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\][ \t]*$/i;
+const CALLOUT_START_REGEX =
+  /^ {0,3}>[ \t]*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\][ \t]*(?:\r?\n|$)/im;
+
+export function normalizeCalloutType(raw: unknown): CalloutType {
+  if (typeof raw === "string") {
+    const upper = raw.trim().toUpperCase() as CalloutType;
+    if (CALLOUT_TYPES.has(upper)) {
+      return upper;
+    }
+  }
+  return "NOTE";
+}
+
+declare module "@tiptap/react" {
+  interface Commands<ReturnType> {
+    nyatatCallout: {
+      setCallout: (attrs?: { calloutType?: CalloutType }) => ReturnType;
+      toggleCallout: (attrs?: { calloutType?: CalloutType }) => ReturnType;
+      unsetCallout: () => ReturnType;
+    };
+  }
+}
+
+export const NyatatCallout = Node.create({
+  name: "nyatatCallout",
+  group: "block",
+  content: "block+",
+  defining: true,
+
+  addAttributes() {
+    return {
+      calloutType: {
+        default: "NOTE" as CalloutType,
+        parseHTML: (element: HTMLElement) =>
+          normalizeCalloutType(element.getAttribute("data-callout-type")),
+        renderHTML: (attributes: Record<string, unknown>) => ({
+          "data-callout-type": normalizeCalloutType(attributes.calloutType),
+        }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="callout"]' }];
+  },
+
+  renderHTML({ node, HTMLAttributes }) {
+    const calloutType = normalizeCalloutType(node.attrs.calloutType);
+    return [
+      "div",
+      mergeAttributes(HTMLAttributes, {
+        "data-type": "callout",
+        "data-callout-type": calloutType,
+        "data-callout-label": CALLOUT_LABELS[calloutType],
+        class: `nyatat-callout nyatat-callout-${calloutType.toLowerCase()}`,
+      }),
+      0,
+    ];
+  },
+
+  addCommands() {
+    return {
+      setCallout:
+        (attrs) =>
+        ({ commands }) =>
+          commands.wrapIn(this.name, {
+            calloutType: normalizeCalloutType(attrs?.calloutType),
+          }),
+      toggleCallout:
+        (attrs) =>
+        ({ commands }) =>
+          commands.toggleWrap(this.name, {
+            calloutType: normalizeCalloutType(attrs?.calloutType),
+          }),
+      unsetCallout:
+        () =>
+        ({ commands }) =>
+          commands.lift(this.name),
+    };
+  },
+
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { selection } = this.editor.state;
+        if (!selection.empty) {
+          return false;
+        }
+        const { $from } = selection;
+        if ($from.parentOffset !== 0) {
+          return false;
+        }
+        const parentDepth = $from.depth - 1;
+        if (parentDepth < 0) {
+          return false;
+        }
+        const parent = $from.node(parentDepth);
+        if (parent.type !== this.type) {
+          return false;
+        }
+        const index = $from.index(parentDepth);
+        if (index > 0 || (parent.childCount === 1 && $from.parent.content.size === 0)) {
+          return this.editor.commands.lift(this.name);
+        }
+        return false;
+      },
+    };
+  },
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]\s$/i,
+        handler: ({ state, range, match }) => {
+          const { $from } = state.selection;
+          if (
+            $from.parent.type.spec.code ||
+            $from.marks().some((m) => m.type.spec.code)
+          ) {
+            return null;
+          }
+          const parentDepth = $from.depth - 1;
+          if (parentDepth < 0) {
+            return null;
+          }
+          const parentNode = $from.node(parentDepth);
+          if (parentNode.type.name !== "blockquote" || $from.index(parentDepth) !== 0) {
+            return null;
+          }
+          const calloutType = normalizeCalloutType(match[1]);
+          const bqPos = $from.before(parentDepth);
+          state.tr.delete(range.from, range.to);
+          state.tr.setNodeMarkup(bqPos, this.type, { calloutType });
+        },
+      }),
+    ];
+  },
+
+  markdownTokenizer: {
+    name: "nyatatCallout",
+    level: "block",
+    start(src: string) {
+      const match = src.match(CALLOUT_START_REGEX);
+      return match?.index ?? -1;
+    },
+    tokenize(src, _tokens, lexer) {
+      const lines = src.match(/[^\r\n]*(?:\r?\n|$)/g);
+      if (!lines || lines.length === 0) {
+        return undefined;
+      }
+      const firstLineWithEnding = lines[0];
+      const firstLine = firstLineWithEnding.replace(/\r?\n$/, "");
+      const headerMatch = firstLine.match(CALLOUT_HEADER_LINE_REGEX);
+      if (!headerMatch) {
+        return undefined;
+      }
+
+      const calloutType = normalizeCalloutType(headerMatch[1]);
+      let consumedLen = firstLineWithEnding.length;
+      const bodyLines: string[] = [];
+
+      for (let i = 1; i < lines.length; i += 1) {
+        const lineWithEnding = lines[i];
+        if (!lineWithEnding) {
+          break;
+        }
+        const line = lineWithEnding.replace(/\r?\n$/, "");
+        const quoteMatch = line.match(/^ {0,3}> ?(.*)$/);
+        if (!quoteMatch) {
+          break;
+        }
+        bodyLines.push(quoteMatch[1]);
+        consumedLen += lineWithEnding.length;
+      }
+
+      const innerMarkdown = bodyLines.join("\n").trim();
+      const bodyTokens = innerMarkdown ? lexer.blockTokens(innerMarkdown) : [];
+
+      return {
+        type: "nyatatCallout",
+        raw: src.slice(0, consumedLen),
+        calloutType,
+        bodyTokens,
+      } as unknown as MarkdownToken;
+    },
+  },
+
+  parseMarkdown: (token, h) => {
+    const calloutToken = token as MarkdownToken & {
+      calloutType?: unknown;
+      bodyTokens?: MarkdownToken[];
+    };
+    const calloutType = normalizeCalloutType(calloutToken.calloutType);
+    const parseBlocks = h.parseBlockChildren ?? h.parseChildren;
+    const parsedBody = calloutToken.bodyTokens?.length
+      ? parseBlocks(calloutToken.bodyTokens)
+      : [];
+    const safeBody =
+      parsedBody.length > 0 ? parsedBody : [{ type: "paragraph", content: [] }];
+
+    return h.createNode("nyatatCallout", { calloutType }, safeBody);
+  },
+
+  renderMarkdown: (node, h) => {
+    const calloutType = normalizeCalloutType(node.attrs?.calloutType);
+    const header = `> [!${calloutType}]`;
+    const children = node.content ?? [];
+    if (children.length === 0) {
+      return header;
+    }
+
+    const blocks: string[] = [];
+    children.forEach((child, index) => {
+      const rendered = h.renderChild
+        ? h.renderChild(child, index)
+        : h.renderChildren([child]);
+      const linesWithPrefix = rendered
+        .split("\n")
+        .map((line) => (line.trim() === "" ? ">" : `> ${line}`));
+      blocks.push(linesWithPrefix.join("\n"));
+    });
+
+    const hasNonEmptyLine = blocks.some((block) =>
+      block.split("\n").some((line) => line !== ">")
+    );
+    if (!hasNonEmptyLine) {
+      return header;
+    }
+
+    return `${header}\n${blocks.join("\n>\n")}`;
+  },
+});
+
+const PURE_CURRENCY_NUMBER_REGEX = /^\d+(?:[.,]\d+)*$/;
+
+function isWhitespaceChar(ch: string | undefined): boolean {
+  return ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
+}
+
+function isDigitChar(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+/**
+ * Tokenizes inline `$...$` KaTeX math while leaving currency `$100` / `$200`
+ * and inline backtick code spans untouched as literal text.
+ */
+export function tokenizeInlineMath(
+  src: string
+): { type: "inlineMath"; raw: string; latex: string } | undefined {
+  if (!src.startsWith("$") || src.startsWith("$$")) {
+    return undefined;
+  }
+  const firstInner = src[1];
+  if (!firstInner || isWhitespaceChar(firstInner)) {
+    return undefined;
+  }
+
+  for (let i = 1; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "\n" || ch === "\r" || ch === "`") {
+      return undefined;
+    }
+    if (ch === "\\") {
+      i += 1;
+      continue;
+    }
+    if (ch === "$") {
+      if (src[i + 1] === "$") {
+        return undefined;
+      }
+      if (isWhitespaceChar(src[i - 1]) || isDigitChar(src[i + 1])) {
+        return undefined;
+      }
+      const latex = src.slice(1, i).trim();
+      if (!latex || PURE_CURRENCY_NUMBER_REGEX.test(latex)) {
+        return undefined;
+      }
+      return {
+        type: "inlineMath",
+        raw: src.slice(0, i + 1),
+        latex,
+      };
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Tokenizes block `$$...$$` display math at the start of a line without crossing blank lines.
+ */
+export function tokenizeBlockMath(
+  src: string
+): { type: "blockMath"; raw: string; latex: string } | undefined {
+  const openMatch = src.match(/^ {0,3}\$\$/);
+  if (!openMatch) {
+    return undefined;
+  }
+  const openEnd = openMatch[0].length;
+  const closeIdx = src.indexOf("$$", openEnd);
+  if (closeIdx === -1) {
+    return undefined;
+  }
+  const rawInner = src.slice(openEnd, closeIdx);
+  if (/\r?\n[ \t]*\r?\n/.test(rawInner)) {
+    return undefined;
+  }
+  const afterClose = src.slice(closeIdx + 2);
+  const lineEndMatch = afterClose.match(/^[ \t]*(?=\r?\n|$)/);
+  if (!lineEndMatch) {
+    return undefined;
+  }
+  const latex = rawInner.trim();
+  if (!latex) {
+    return undefined;
+  }
+  return {
+    type: "blockMath",
+    raw: src.slice(0, closeIdx + 2 + lineEndMatch[0].length),
+    latex,
+  };
+}
+
+export const NyatatInlineMath = InlineMath.extend({
+  markdownTokenizer: {
+    name: "inlineMath",
+    level: "inline",
+    start: (src: string) => src.indexOf("$"),
+    tokenize: (src: string) =>
+      tokenizeInlineMath(src) as unknown as MarkdownToken | undefined,
+  },
+
+  renderMarkdown: (node) => {
+    const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex.trim() : "";
+    return `$${latex}$`;
+  },
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: (text) => {
+          const pattern = /\$\$([^$\n]+?)\$\$(?!\$)/g;
+          let match = pattern.exec(text);
+          while (match !== null) {
+            if (match.index === 0 || text[match.index - 1] !== "$") {
+              return {
+                index: match.index,
+                text: match[0],
+                data: { latex: match[1] },
+              };
+            }
+            pattern.lastIndex = match.index + 1;
+            match = pattern.exec(text);
+          }
+          return null;
+        },
+        handler: ({ state, range, match }) => {
+          const { $from } = state.selection;
+          if (
+            $from.parent.type.spec.code ||
+            $from.marks().some((m) => m.type.spec.code)
+          ) {
+            return null;
+          }
+          const latex = (match.data as { latex?: unknown } | undefined)?.latex;
+          if (typeof latex !== "string" || !latex.trim()) {
+            return null;
+          }
+          state.tr.replaceWith(
+            range.from,
+            range.to,
+            this.type.create({ latex: latex.trim() })
+          );
+        },
+      }),
+    ];
+  },
+});
+
+export const NyatatBlockMath = BlockMath.extend({
+  markdownTokenizer: {
+    name: "blockMath",
+    level: "block",
+    start: (src: string) => {
+      const match = src.match(/^ {0,3}\$\$/m);
+      return match?.index ?? -1;
+    },
+    tokenize: (src: string) =>
+      tokenizeBlockMath(src) as unknown as MarkdownToken | undefined,
+  },
+
+  renderMarkdown: (node) => {
+    const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex.trim() : "";
+    return `$$\n${latex}\n$$`;
+  },
+
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /^\$\$\$([^$]+)\$\$\$$/,
+        handler: ({ state, range, match }) => {
+          const { $from } = state.selection;
+          if (
+            $from.parent.type.spec.code ||
+            $from.marks().some((m) => m.type.spec.code)
+          ) {
+            return null;
+          }
+          const latex = (match[1] ?? "").trim();
+          if (!latex) {
+            return null;
+          }
+          const { tr } = state;
+          const resolvedFrom = state.doc.resolve(range.from);
+          const node = this.type.create({ latex });
+          const replacementRange =
+            resolvedFrom.depth > 0 &&
+            resolvedFrom.parent.isTextblock &&
+            range.from === resolvedFrom.start() &&
+            range.to === resolvedFrom.end() &&
+            resolvedFrom
+              .node(-1)
+              .canReplaceWith(
+                resolvedFrom.index(-1),
+                resolvedFrom.indexAfter(-1),
+                this.type
+              )
+              ? {
+                  from: resolvedFrom.before(),
+                  to: resolvedFrom.after(),
+                }
+              : range;
+          tr.replaceWith(replacementRange.from, replacementRange.to, node);
+        },
+      }),
+    ];
+  },
+});
+
 export interface CreateNyatatExtensionsOptions {
   placeholder?: string;
   includePlaceholder?: boolean;
   includeMarkdown?: boolean;
+  onInlineMathClick?: (node: ProseMirrorNode, pos: number) => void;
+  onBlockMathClick?: (node: ProseMirrorNode, pos: number) => void;
 }
 
 export function createNyatatExtensions(
@@ -1086,6 +1549,8 @@ export function createNyatatExtensions(
     placeholder = "Type '/' for blocks...",
     includePlaceholder = true,
     includeMarkdown = true,
+    onInlineMathClick,
+    onBlockMathClick,
   } = options;
 
   const extensions: AnyExtension[] = [
@@ -1111,6 +1576,21 @@ export function createNyatatExtensions(
     }),
     DetailsSummary,
     DetailsContent,
+    NyatatCallout,
+    NyatatBlockMath.configure({
+      katexOptions: {
+        displayMode: true,
+        throwOnError: false,
+      },
+      onClick: onBlockMathClick,
+    }),
+    NyatatInlineMath.configure({
+      katexOptions: {
+        displayMode: false,
+        throwOnError: false,
+      },
+      onClick: onInlineMathClick,
+    }),
     TaskList,
     TaskItem.configure({
       nested: true,

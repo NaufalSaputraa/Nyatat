@@ -88,14 +88,14 @@ fn md_link_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"!?\[([^\]]*)\]\([^)]+\)").expect("valid markdown link regex"))
 }
 
-struct FrontmatterSplit<'a> {
-    raw_frontmatter: Option<&'a str>,
-    inner_yaml: Option<&'a str>,
-    body_markdown: &'a str,
-    body_start_line: usize,
+pub(crate) struct FrontmatterSplit<'a> {
+    pub(crate) raw_frontmatter: Option<&'a str>,
+    pub(crate) inner_yaml: Option<&'a str>,
+    pub(crate) body_markdown: &'a str,
+    pub(crate) body_start_line: usize,
 }
 
-fn split_frontmatter(normalized_lf: &str) -> FrontmatterSplit<'_> {
+pub(crate) fn split_frontmatter(normalized_lf: &str) -> FrontmatterSplit<'_> {
     if !normalized_lf.starts_with("---\n") {
         return FrontmatterSplit {
             raw_frontmatter: None,
@@ -307,14 +307,14 @@ fn extract_properties(frontmatter: &serde_json::Map<String, serde_json::Value>) 
 }
 
 #[derive(Default)]
-struct FenceTracker {
+pub(crate) struct FenceTracker {
     active: Option<(char, usize)>,
 }
 
 impl FenceTracker {
     /// Updates fence state for `line` and returns `true` if `line` is a fence delimiter
     /// or lies inside a fenced code block.
-    fn process_line(&mut self, line: &str) -> bool {
+    pub(crate) fn process_line(&mut self, line: &str) -> bool {
         let trimmed = line.trim_start();
         if let Some((fc, flen)) = self.active {
             let run = trimmed.chars().take_while(|&c| c == fc).count();
@@ -349,7 +349,7 @@ impl FenceTracker {
 }
 
 /// Returns byte ranges in `line` that lie outside inline backtick code spans.
-fn non_code_ranges(line: &str) -> Vec<(usize, usize)> {
+pub(crate) fn non_code_ranges(line: &str) -> Vec<(usize, usize)> {
     let bytes = line.as_bytes();
     let mut ranges = Vec::new();
     let mut seg_start = 0usize;

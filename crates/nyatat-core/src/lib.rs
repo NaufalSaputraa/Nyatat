@@ -3,6 +3,7 @@
 pub mod db;
 pub mod error;
 pub mod fs_ops;
+pub mod importer;
 pub mod models;
 pub mod parser;
 pub mod smart_input;

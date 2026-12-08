@@ -184,3 +184,13 @@ pub struct SnapshotDiff {
     pub snapshot_id: String,
     pub lines: Vec<DiffLine>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub imported_pages: usize,
+    pub imported_databases: usize,
+    pub imported_assets: usize,
+    pub rewritten_links: usize,
+    pub warnings: Vec<String>,
+}

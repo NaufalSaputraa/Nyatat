@@ -24,11 +24,16 @@ pub fn normalize_lf_and_strip_bom(raw: &[u8]) -> Result<String, AppError> {
     Ok(stripped.replace("\r\n", "\n"))
 }
 
+/// Computes lowercase hex SHA-256 of raw bytes.
+pub fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex::encode(hasher.finalize())
+}
+
 /// Computes lowercase hex SHA-256 of UTF-8 content.
 pub fn sha256_hex(content: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
-    hex::encode(hasher.finalize())
+    sha256_bytes_hex(content.as_bytes())
 }
 
 /// Reads a note file up to `MAX_NOTE_BYTES`, returning normalized LF content without BOM.

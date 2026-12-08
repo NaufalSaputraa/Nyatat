@@ -2,6 +2,7 @@ pub mod ai;
 pub mod commands;
 pub mod reminder;
 pub mod state;
+pub mod watcher;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -276,6 +277,8 @@ pub fn run() {
             commands::workspace::get_app_config,
             commands::workspace::save_workspace_config,
             commands::workspace::list_templates,
+            commands::workspace::get_health_diagnostics,
+            commands::workspace::export_diagnostics_bundle,
             commands::notes::read_note,
             commands::notes::save_note,
             commands::notes::create_note,
@@ -297,6 +300,7 @@ pub fn run() {
             commands::snapshots::list_snapshots,
             commands::snapshots::diff_snapshot,
             commands::snapshots::restore_snapshot,
+            commands::snapshots::import_notion_zip,
             commands::ai::ai_get_config,
             commands::ai::ai_save_config,
             commands::ai::ai_stream_inline,

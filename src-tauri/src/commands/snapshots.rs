@@ -1,8 +1,15 @@
+use std::path::Path;
+use std::sync::Arc;
+
 use nyatat_core::error::AppError;
 use nyatat_core::fs_ops::{read_note_raw, resolve_safe_path, sha256_hex};
-use nyatat_core::models::{NoteDocument, SnapshotDiff, SnapshotEntry, SnapshotReason};
+use nyatat_core::models::{
+    ImportSummary, NoteDocument, SnapshotDiff, SnapshotEntry, SnapshotReason,
+};
+use tauri::Emitter;
 
 use crate::commands::notes::read_note_impl;
+use crate::commands::workspace::get_workspace_tree_impl;
 use crate::state::{
     ensure_note_rel_path, run_blocking, write_and_index_note, AppState, WorkspaceState,
 };
@@ -66,6 +73,14 @@ pub fn restore_snapshot_impl(
     read_note_impl(ws, rel_path)
 }
 
+pub fn import_notion_zip_impl(
+    ws: &WorkspaceState,
+    zip_path: &Path,
+    target_folder: &str,
+) -> Result<ImportSummary, AppError> {
+    nyatat_core::importer::import_notion_zip(zip_path, &ws.root, target_folder, &ws.db)
+}
+
 #[tauri::command]
 pub async fn list_snapshots(
     state: tauri::State<'_, AppState>,
@@ -94,6 +109,28 @@ pub async fn restore_snapshot(
 ) -> Result<NoteDocument, AppError> {
     let ws = state.active_workspace()?;
     run_blocking(move || restore_snapshot_impl(&ws, &rel_path, &snapshot_id, &expected_hash)).await
+}
+
+#[tauri::command]
+pub async fn import_notion_zip(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    zip_path: String,
+    target_folder: String,
+) -> Result<ImportSummary, AppError> {
+    let ws = state.active_workspace()?;
+    let ws_import = Arc::clone(&ws);
+    let summary = run_blocking(move || {
+        import_notion_zip_impl(&ws_import, Path::new(&zip_path), &target_folder)
+    })
+    .await?;
+
+    let ws_tree = Arc::clone(&ws);
+    if let Ok(tree) = run_blocking(move || get_workspace_tree_impl(&ws_tree)).await {
+        let _ = app.emit("nyatat://tree-updated", tree);
+    }
+
+    Ok(summary)
 }
 
 #[cfg(test)]
@@ -381,5 +418,96 @@ mod tests {
         )
         .unwrap();
         assert!(list_snapshots_impl(&vault.ws, priv_rel).unwrap().is_empty());
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in data {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for (name, data) in entries {
+            let name_bytes = name.as_bytes();
+            let crc = crc32(data);
+            let size = data.len() as u32;
+            let offset = out.len() as u32;
+
+            // Local file header (30 bytes + name)
+            out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // stored
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name_bytes);
+            out.extend_from_slice(data);
+
+            // Central directory header (46 bytes + name)
+            central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&size.to_le_bytes());
+            central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name_bytes);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+
+        // End of central directory
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn test_import_notion_zip_impl_delegates_to_core_importer() {
+        let vault = TestSnapVault::new();
+        let zip_path = vault.base.join("export.zip");
+        let zip_bytes = build_stored_zip(&[(
+            "Welcome 0123456789abcdef0123456789abcdef.md",
+            b"# Welcome from Notion\nImported cleanly.\n",
+        )]);
+        std::fs::write(&zip_path, zip_bytes).unwrap();
+
+        let summary = import_notion_zip_impl(&vault.ws, &zip_path, "Imported").unwrap();
+        assert_eq!(summary.imported_pages, 1);
+        assert!(vault.ws.root.join("Imported/Welcome.md").exists());
+        assert!(matches!(
+            import_notion_zip_impl(&vault.ws, &vault.base.join("missing.zip"), "Imported"),
+            Err(AppError::NotFound(_))
+        ));
     }
 }

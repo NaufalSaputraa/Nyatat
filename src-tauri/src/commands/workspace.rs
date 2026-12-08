@@ -1,16 +1,16 @@
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use chrono::{Local, NaiveDate};
 use nyatat_core::db::IndexDb;
 use nyatat_core::error::AppError;
 use nyatat_core::fs_ops::{
-    read_note_raw, resolve_safe_path, scan_workspace_tree, sha256_hex,
+    atomic_write_lf, read_note_raw, resolve_safe_path, scan_workspace_tree, sha256_hex,
 };
-use nyatat_core::models::{FileTreeNode, NoteDocument, WorkspaceInfo};
+use nyatat_core::models::{FileTreeNode, HealthDiagnostics, NoteDocument, WorkspaceInfo};
 use nyatat_core::parser::parse_note_content;
 use serde::{Deserialize, Serialize};
 use tauri::Emitter;
@@ -18,8 +18,9 @@ use tauri::Emitter;
 use crate::commands::notes::{read_note_impl, strip_md_suffix};
 use crate::state::{
     canonical_workspace_root, file_meta_ms_size, flatten_tree_files, load_workspace_config,
-    run_blocking, save_workspace_config_file, workspace_config_exists, workspace_db_path,
-    write_and_index_note, AppConfigResponse, AppState, WorkspaceConfig, WorkspaceState,
+    now_utc_rfc3339, run_blocking, save_workspace_config_file, workspace_config_exists,
+    workspace_db_path, write_and_index_note, AppConfigResponse, AppState, WorkspaceConfig,
+    WorkspaceState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +51,21 @@ pub struct IndexProgressPayload {
     pub done: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticsBundle {
+    pub generated_at: String,
+    pub app_version: String,
+    pub os: String,
+    pub arch: String,
+    pub diagnostics: HealthDiagnostics,
+    pub recent_logs: Vec<String>,
+}
+
+const MAX_DIAGNOSTIC_ERRORS: usize = 50;
+const MAX_DIAGNOSTIC_RECENT_LOGS: usize = 200;
+const MAX_DIAGNOSTIC_LOG_LINE_CHARS: usize = 400;
+
 pub fn open_workspace_impl(
     state: &AppState,
     path: &Path,
@@ -74,6 +90,9 @@ pub fn open_workspace_impl(
     ws.is_indexing.store(true, Ordering::Release);
 
     let generation = state.indexing_generation.fetch_add(1, Ordering::AcqRel) + 1;
+    if let Ok(mut watcher_guard) = state.watcher_handle.lock() {
+        *watcher_guard = None;
+    }
     {
         let mut guard = state
             .workspace
@@ -418,6 +437,485 @@ pub fn list_templates_impl(ws: &WorkspaceState) -> Result<Vec<TemplateInfo>, App
     Ok(templates)
 }
 
+fn db_sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut os = db_path.as_os_str().to_os_string();
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+fn sum_dir_bytes(dir: &Path) -> u64 {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return 0,
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if file_type.is_dir() {
+            total = total.saturating_add(sum_dir_bytes(&path));
+        } else if file_type.is_file() {
+            if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+fn latest_log_file(logs_dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(logs_dir).ok()?;
+    let mut best: Option<(SystemTime, String, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.contains("nyatat") && !name.ends_with(".log") {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let candidate = (mtime, name, entry.path());
+        if best
+            .as_ref()
+            .is_none_or(|cur| (candidate.0, &candidate.1) > (cur.0, &cur.1))
+        {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+fn replace_root_with_placeholder(mut text: String, root: &Path, placeholder: &str) -> String {
+    let raw = root.to_string_lossy().into_owned();
+    let slash = raw.replace('\\', "/");
+    let backslash = raw.replace('/', "\\");
+    let mut variants = vec![raw, slash, backslash];
+    variants.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    variants.dedup();
+
+    for variant in variants {
+        if variant.is_empty() {
+            continue;
+        }
+        while let Some(pos) = text.find(&variant) {
+            let mut end = pos + variant.len();
+            let rest = &text[end..];
+            if rest.starts_with('/') || rest.starts_with('\\') {
+                let mut rel_len = 0usize;
+                for (idx, ch) in rest.char_indices() {
+                    if ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ';' | ')' | ']') {
+                        break;
+                    }
+                    rel_len = idx + ch.len_utf8();
+                }
+                end += rel_len;
+                text.replace_range(pos..end, &format!("{placeholder}/<REDACTED_PATH>"));
+            } else {
+                text.replace_range(pos..end, placeholder);
+            }
+        }
+    }
+    text
+}
+
+fn redact_prefixed_token(input: &str, prefix: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(idx) = rest.find(prefix) {
+        let before = &rest[..idx];
+        let valid_boundary = before
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+        let after_prefix = &rest[idx + prefix.len()..];
+        let token_len = after_prefix
+            .char_indices()
+            .take_while(|(_, c)| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        if valid_boundary && token_len >= 8 {
+            out.push_str(before);
+            out.push_str(replacement);
+            rest = &after_prefix[token_len..];
+        } else {
+            let step = idx + prefix.len();
+            out.push_str(&rest[..step]);
+            rest = &rest[step..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn redact_bearer_tokens(input: &str) -> String {
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("bearer ") {
+        let start = cursor + rel;
+        let after = start + "bearer ".len();
+        out.push_str(&input[cursor..after]);
+        let token_len = input[after..]
+            .char_indices()
+            .take_while(|(_, c)| !c.is_whitespace() && !matches!(c, '"' | '\'' | ',' | ';'))
+            .last()
+            .map(|(i, c)| i + c.len_utf8())
+            .unwrap_or(0);
+        out.push_str("<REDACTED>");
+        cursor = after + token_len;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+fn redact_sensitive_kv_fields(input: &str) -> String {
+    const SENSITIVE_KEYS: [&str; 16] = [
+        "api_key",
+        "apikey",
+        "x-goog-api-key",
+        "authorization",
+        "token",
+        "secret",
+        "password",
+        "key",
+        "rel_path",
+        "relpath",
+        "note_content",
+        "disk_content",
+        "raw_content",
+        "body_markdown",
+        "prompt",
+        "selection",
+    ];
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+
+    while i < input.len() {
+        let mut matched: Option<(usize, usize)> = None;
+        for key in SENSITIVE_KEYS {
+            if lower[i..].starts_with(key) {
+                let prev_ok = i == 0
+                    || !input[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !prev_ok {
+                    continue;
+                }
+                let after_key = i + key.len();
+                let mut sep_end = after_key;
+                let rest = &input[after_key..];
+                let trimmed_ws = rest.len() - rest.trim_start_matches(' ').len();
+                sep_end += trimmed_ws;
+                if let Some(sep) = input[sep_end..].chars().next() {
+                    if sep == '=' || sep == ':' {
+                        sep_end += sep.len_utf8();
+                        let after_sep_ws =
+                            input[sep_end..].len() - input[sep_end..].trim_start_matches(' ').len();
+                        sep_end += after_sep_ws;
+                        matched = Some((after_key, sep_end));
+                        break;
+                    }
+                }
+            }
+        }
+
+        if let Some((_key_end, val_start)) = matched {
+            out.push_str(&input[i..val_start]);
+            out.push_str("<REDACTED>");
+            let val_rest = &input[val_start..];
+            let skip = if let Some(quote) = val_rest.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                let mut end = quote.len_utf8();
+                let mut escaped = false;
+                for (idx, ch) in val_rest[end..].char_indices() {
+                    if escaped {
+                        escaped = false;
+                    } else if ch == '\\' {
+                        escaped = true;
+                    } else if ch == quote {
+                        end += idx + ch.len_utf8();
+                        break;
+                    }
+                }
+                if end == quote.len_utf8() {
+                    val_rest.len()
+                } else {
+                    end
+                }
+            } else {
+                val_rest
+                    .char_indices()
+                    .take_while(|(_, c)| !c.is_whitespace() && !matches!(c, ',' | ';' | ')'))
+                    .last()
+                    .map(|(idx, c)| idx + c.len_utf8())
+                    .unwrap_or(0)
+            };
+            i = val_start + skip;
+        } else {
+            let ch = input[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    out
+}
+
+fn redact_emails(input: &str) -> String {
+    let tokens: Vec<&str> = input.split(' ').collect();
+    let mut out_tokens = Vec::with_capacity(tokens.len());
+    for tok in tokens {
+        if let Some((local, domain)) = tok.split_once('@') {
+            let local_clean = local.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+            let domain_clean = domain.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            if !local_clean.is_empty()
+                && domain_clean.contains('.')
+                && domain_clean.len() >= 3
+                && !local_clean.contains('<')
+            {
+                let prefix_len = local.len() - local_clean.len();
+                let suffix_start = domain_clean.len();
+                let mut replaced = String::new();
+                replaced.push_str(&local[..prefix_len]);
+                replaced.push_str("<EMAIL>");
+                if suffix_start < domain.len() {
+                    replaced.push_str(&domain[suffix_start..]);
+                }
+                out_tokens.push(replaced);
+                continue;
+            }
+        }
+        out_tokens.push(tok.to_string());
+    }
+    out_tokens.join(" ")
+}
+
+fn redact_os_paths(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Windows drive path like C:\... or C:/...
+        if i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            out.push_str("<PATH>");
+            i += 3;
+            while i < bytes.len()
+                && !bytes[i].is_ascii_whitespace()
+                && !matches!(bytes[i], b'"' | b'\'' | b',' | b';' | b')' | b']')
+            {
+                i += 1;
+            }
+            continue;
+        }
+
+        // Unix filesystem paths like /Users/..., /home/..., /tmp/..., /var/..., /etc/...
+        if bytes[i] == b'/' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b':') {
+            let rest = &input[i..];
+            let unix_roots = [
+                "/Users/",
+                "/home/",
+                "/tmp/",
+                "/var/",
+                "/etc/",
+                "/opt/",
+                "/mnt/",
+                "/Volumes/",
+                "/private/",
+                "/root/",
+            ];
+            if unix_roots.iter().any(|p| rest.starts_with(p)) {
+                out.push_str("<PATH>");
+                i += 1;
+                while i < bytes.len()
+                    && !bytes[i].is_ascii_whitespace()
+                    && !matches!(bytes[i], b'"' | b'\'' | b',' | b';' | b')' | b']')
+                {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn sanitize_log_line(
+    line: &str,
+    ws_root: &Path,
+    cache_root: &Path,
+    config_root: &Path,
+) -> String {
+    let mut s = replace_root_with_placeholder(line.trim().to_string(), ws_root, "<WORKSPACE>");
+    s = replace_root_with_placeholder(s, cache_root, "<APP_CACHE>");
+    s = replace_root_with_placeholder(s, config_root, "<APP_CONFIG>");
+    s = redact_os_paths(&s);
+    s = redact_bearer_tokens(&s);
+    s = redact_prefixed_token(&s, "sk-", "<REDACTED_KEY>");
+    s = redact_prefixed_token(&s, "AIza", "<REDACTED_KEY>");
+    s = redact_prefixed_token(&s, "ghp_", "<REDACTED_KEY>");
+    s = redact_sensitive_kv_fields(&s);
+    s = redact_emails(&s);
+    if s.chars().count() > MAX_DIAGNOSTIC_LOG_LINE_CHARS {
+        let truncated: String = s.chars().take(MAX_DIAGNOSTIC_LOG_LINE_CHARS).collect();
+        format!("{truncated}...")
+    } else {
+        s
+    }
+}
+
+fn is_warn_or_error_line(line: &str) -> bool {
+    line.contains(" WARN ")
+        || line.contains(" ERROR ")
+        || line.contains("\tWARN ")
+        || line.contains("\tERROR ")
+        || line.contains("[WARN]")
+        || line.contains("[ERROR]")
+}
+
+fn read_sanitized_log_lines(
+    cache_root: &Path,
+    config_root: &Path,
+    ws: &WorkspaceState,
+    only_warn_or_error: bool,
+    limit: usize,
+) -> Vec<String> {
+    let logs_dir = cache_root.join("logs");
+    let Some(log_path) = latest_log_file(&logs_dir) else {
+        return Vec::new();
+    };
+    let Ok(bytes) = std::fs::read(&log_path) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut matched: Vec<String> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !only_warn_or_error || is_warn_or_error_line(line))
+        .map(|line| sanitize_log_line(line, &ws.root, cache_root, config_root))
+        .collect();
+    if matched.len() > limit {
+        matched.drain(..matched.len() - limit);
+    }
+    matched
+}
+
+pub fn get_health_diagnostics_with_roots(
+    cache_root: &Path,
+    config_root: &Path,
+    ws: &WorkspaceState,
+) -> Result<HealthDiagnostics, AppError> {
+    let total_pages = ws.db.get_indexed_mtimes()?.len();
+    let total_tasks = ws.db.list_all_tasks()?.len();
+
+    let fts_started = Instant::now();
+    let _ = ws.db.search_notes("note", None, None, 10)?;
+    let fts_latency_ms = fts_started.elapsed().as_millis() as u64;
+
+    let db_path = workspace_db_path(cache_root, &ws.root);
+    let index_size_bytes = [
+        db_path.clone(),
+        db_sidecar_path(&db_path, "-wal"),
+        db_sidecar_path(&db_path, "-shm"),
+    ]
+    .into_iter()
+    .map(|p| std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0))
+    .sum();
+
+    let root16 = &sha256_hex(&ws.root.to_string_lossy())[..16];
+    let snapshot_size_bytes = sum_dir_bytes(&cache_root.join("snapshots").join(root16));
+    let last_errors =
+        read_sanitized_log_lines(cache_root, config_root, ws, true, MAX_DIAGNOSTIC_ERRORS);
+
+    Ok(HealthDiagnostics {
+        total_pages,
+        total_tasks,
+        index_size_bytes,
+        snapshot_size_bytes,
+        fts_latency_ms,
+        last_errors,
+    })
+}
+
+pub fn get_health_diagnostics_impl(
+    state: &AppState,
+    ws: &WorkspaceState,
+) -> Result<HealthDiagnostics, AppError> {
+    get_health_diagnostics_with_roots(&state.app_cache_root, &state.app_config_root, ws)
+}
+
+pub fn export_diagnostics_bundle_with_roots(
+    cache_root: &Path,
+    config_root: &Path,
+    ws: &WorkspaceState,
+    dest_path: &Path,
+) -> Result<(), AppError> {
+    let dest_str = dest_path.to_string_lossy();
+    if dest_str.trim().is_empty() || dest_str.contains('\0') {
+        return Err(AppError::InvalidPath(
+            "Diagnostics destination path cannot be empty".to_string(),
+        ));
+    }
+    if dest_path.is_dir() {
+        return Err(AppError::InvalidPath(format!(
+            "Diagnostics destination is a directory: {}",
+            dest_path.display()
+        )));
+    }
+
+    let diagnostics = get_health_diagnostics_with_roots(cache_root, config_root, ws)?;
+    let recent_logs =
+        read_sanitized_log_lines(cache_root, config_root, ws, false, MAX_DIAGNOSTIC_RECENT_LOGS);
+    let bundle = DiagnosticsBundle {
+        generated_at: now_utc_rfc3339(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        diagnostics,
+        recent_logs,
+    };
+    let json = serde_json::to_string_pretty(&bundle)
+        .map_err(|e| AppError::ParseError(format!("Failed to serialize diagnostics bundle: {e}")))?;
+    atomic_write_lf(dest_path, &format!("{json}\n"))?;
+    Ok(())
+}
+
+pub fn export_diagnostics_bundle_impl(
+    state: &AppState,
+    ws: &WorkspaceState,
+    dest_path: &Path,
+) -> Result<(), AppError> {
+    export_diagnostics_bundle_with_roots(
+        &state.app_cache_root,
+        &state.app_config_root,
+        ws,
+        dest_path,
+    )
+}
+
 #[tauri::command]
 pub async fn open_workspace(
     app: tauri::AppHandle,
@@ -427,6 +925,32 @@ pub async fn open_workspace(
     let (ws, generation, info) = open_workspace_impl(&state, Path::new(&path))?;
     let gen_counter = Arc::clone(&state.indexing_generation);
     let ws_bg = Arc::clone(&ws);
+    let app_for_scan = app.clone();
+
+    if let Ok(mut watcher_guard) = state.watcher_handle.lock() {
+        *watcher_guard = None;
+    }
+    match crate::watcher::start_workspace_watcher(
+        app,
+        Arc::clone(&ws),
+        generation,
+        Arc::clone(&gen_counter),
+    ) {
+        Ok(debouncer) => {
+            if gen_counter.load(Ordering::Acquire) == generation {
+                if let Ok(mut watcher_guard) = state.watcher_handle.lock() {
+                    *watcher_guard = Some(debouncer);
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                workspace = %ws.root.display(),
+                error = %err,
+                "Failed to start workspace filesystem watcher"
+            );
+        }
+    }
 
     tokio::task::spawn_blocking(move || {
         finish_incremental_scan_cycle(
@@ -434,7 +958,7 @@ pub async fn open_workspace(
             generation,
             &gen_counter,
             |processed, total, done| {
-                let _ = app.emit(
+                let _ = app_for_scan.emit(
                     "nyatat://index-progress",
                     IndexProgressPayload {
                         processed,
@@ -444,7 +968,7 @@ pub async fn open_workspace(
                 );
             },
             |tree| {
-                let _ = app.emit("nyatat://tree-updated", tree);
+                let _ = app_for_scan.emit("nyatat://tree-updated", tree);
             },
         );
     });
@@ -508,6 +1032,30 @@ pub async fn list_templates(
 ) -> Result<Vec<TemplateInfo>, AppError> {
     let ws = state.active_workspace()?;
     run_blocking(move || list_templates_impl(&ws)).await
+}
+
+#[tauri::command]
+pub async fn get_health_diagnostics(
+    state: tauri::State<'_, AppState>,
+) -> Result<HealthDiagnostics, AppError> {
+    let ws = state.active_workspace()?;
+    let cache_root = state.app_cache_root.clone();
+    let config_root = state.app_config_root.clone();
+    run_blocking(move || get_health_diagnostics_with_roots(&cache_root, &config_root, &ws)).await
+}
+
+#[tauri::command]
+pub async fn export_diagnostics_bundle(
+    state: tauri::State<'_, AppState>,
+    dest_path: String,
+) -> Result<(), AppError> {
+    let ws = state.active_workspace()?;
+    let cache_root = state.app_cache_root.clone();
+    let config_root = state.app_config_root.clone();
+    run_blocking(move || {
+        export_diagnostics_bundle_with_roots(&cache_root, &config_root, &ws, Path::new(&dest_path))
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -664,5 +1212,65 @@ mod tests {
         assert!(!ws.is_indexing.load(Ordering::Acquire));
         assert_eq!(progress_events, vec![(0, 0, true)]);
         assert!(tree_updates.is_empty());
+    }
+
+    #[test]
+    fn test_get_health_diagnostics_reports_fts_latency_and_sizes() {
+        let env = TempEnv::new();
+        let (ws, _, _) = open_workspace_impl(&env.state, &env.vault).unwrap();
+
+        let task_note = "---\ntitle: Ship v3\nstatus: To Do\n---\n- [ ] Verify diagnostics\n";
+        let plain_note = "# Knowledge Base\nSearchable FTS content here.\n";
+        let task_abs = ws.root.join("Tasks/Ship v3.md");
+        let plain_abs = ws.root.join("Notes/KB.md");
+        write_and_index_note(&ws, "Tasks/Ship v3.md", &task_abs, task_note, false).unwrap();
+        write_and_index_note(&ws, "Notes/KB.md", &plain_abs, plain_note, false).unwrap();
+
+        // Create a real zstd snapshot so snapshot_size_bytes > 0
+        ws.create_snapshot_if_needed(
+            "Notes/KB.md",
+            plain_note,
+            Some(nyatat_core::models::SnapshotReason::Periodic),
+        )
+        .unwrap();
+
+        // Write a mock tracing log with INFO, WARN, ERROR containing sensitive paths, API keys, and emails
+        let logs_dir = env.state.app_cache_root.join("logs");
+        std::fs::create_dir_all(&logs_dir).unwrap();
+        let log_content = format!(
+            "2026-12-08T01:00:00Z  INFO nyatat: workspace opened\n\
+             2026-12-08T01:01:00Z  WARN nyatat: failed reading {}\\Notes\\Secret.md with key sk-test-secret-1234567890\n\
+             2026-12-08T01:02:00Z ERROR nyatat: auth failed Bearer eyJhbGciOiJIUzI1NiJ9.secret for alice@example.com key=AIzaSyDummySecretKey1234567890\n",
+            ws.root.display()
+        );
+        std::fs::write(logs_dir.join("nyatat.log.2026-12-08"), log_content).unwrap();
+
+        let diag = get_health_diagnostics_impl(&env.state, &ws).unwrap();
+        assert_eq!(diag.total_pages, 2);
+        assert_eq!(diag.total_tasks, 2);
+        assert!(diag.index_size_bytes > 0);
+        assert!(diag.snapshot_size_bytes > 0);
+        assert!(diag.fts_latency_ms < 5_000);
+        assert_eq!(diag.last_errors.len(), 2);
+
+        let joined_errs = diag.last_errors.join("\n");
+        assert!(!joined_errs.contains(&ws.root.to_string_lossy().to_string()));
+        assert!(!joined_errs.contains("sk-test-secret-1234567890"));
+        assert!(!joined_errs.contains("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(!joined_errs.contains("alice@example.com"));
+        assert!(!joined_errs.contains("AIzaSyDummySecretKey1234567890"));
+        assert!(!joined_errs.contains("Secret.md"));
+
+        // Export sanitized bundle and ensure zero note content or secrets leak
+        let bundle_path = env.base.join("diag-bundle.json");
+        export_diagnostics_bundle_impl(&env.state, &ws, &bundle_path).unwrap();
+        let bundle_raw = std::fs::read_to_string(&bundle_path).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&bundle_raw).unwrap();
+        assert_eq!(parsed["diagnostics"]["totalPages"], 2);
+        assert_eq!(parsed["diagnostics"]["totalTasks"], 2);
+        assert!(!bundle_raw.contains("Searchable FTS content here"));
+        assert!(!bundle_raw.contains("sk-test-secret-1234567890"));
+        assert!(!bundle_raw.contains("alice@example.com"));
+        assert!(!bundle_raw.contains("AIzaSyDummySecretKey1234567890"));
     }
 }

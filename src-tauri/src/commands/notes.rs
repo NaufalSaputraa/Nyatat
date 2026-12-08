@@ -477,7 +477,17 @@ pub fn rename_note_impl(
         });
     }
 
-    atomic_rename_file(&old_abs, &new_abs)?;
+    let pre_content = read_note_raw(&old_abs)?;
+    let pre_hash = sha256_hex(&pre_content);
+    ws.record_self_write(old_rel_path, None);
+    ws.record_self_write(&sanitized_new_rel, Some(&pre_hash));
+
+    if let Err(err) = atomic_rename_file(&old_abs, &new_abs) {
+        ws.clear_self_write_if_matches(old_rel_path, None);
+        ws.clear_self_write_if_matches(&sanitized_new_rel, Some(&pre_hash));
+        return Err(err);
+    }
+    ws.record_self_write(old_rel_path, None);
 
     let mut final_content = read_note_raw(&new_abs)?;
     if let Some(updated_content) = sync_frontmatter_title_if_needed(
@@ -487,11 +497,14 @@ pub fn rename_note_impl(
         had_illegal,
     )? {
         final_content = updated_content;
+        let updated_hash = sha256_hex(&final_content);
+        ws.record_self_write(&sanitized_new_rel, Some(&updated_hash));
         atomic_write_lf(&new_abs, &final_content)?;
     }
 
     ws.db.delete_page_by_rel_path(old_rel_path)?;
     let final_hash = sha256_hex(&final_content);
+    ws.record_self_write(&sanitized_new_rel, Some(&final_hash));
     index_note_content(
         ws,
         &sanitized_new_rel,
@@ -566,14 +579,39 @@ pub fn rename_folder_impl(
         })
         .collect();
 
-    atomic_rename_file(&old_abs, &new_abs)?;
+    let moved_hashes: Vec<(String, String, Option<String>)> = moved_files
+        .iter()
+        .map(|(old_child_rel, new_child_rel)| {
+            let hash = resolve_safe_path(&ws.root, old_child_rel, true)
+                .ok()
+                .and_then(|p| read_note_raw(&p).ok())
+                .map(|raw| sha256_hex(&raw));
+            ws.record_self_write(old_child_rel, None);
+            if let Some(ref h) = hash {
+                ws.record_self_write(new_child_rel, Some(h));
+            }
+            (old_child_rel.clone(), new_child_rel.clone(), hash)
+        })
+        .collect();
+
+    if let Err(err) = atomic_rename_file(&old_abs, &new_abs) {
+        for (old_child_rel, new_child_rel, hash) in &moved_hashes {
+            ws.clear_self_write_if_matches(old_child_rel, None);
+            if let Some(ref h) = hash {
+                ws.clear_self_write_if_matches(new_child_rel, Some(h));
+            }
+        }
+        return Err(err);
+    }
 
     let mut updated_links = 0usize;
     for (old_child_rel, new_child_rel) in &moved_files {
+        ws.record_self_write(old_child_rel, None);
         ws.db.delete_page_by_rel_path(old_child_rel)?;
         let new_child_abs = resolve_safe_path(&ws.root, new_child_rel, true)?;
         if let Ok(raw) = read_note_raw(&new_child_abs) {
             let hash = sha256_hex(&raw);
+            ws.record_self_write(new_child_rel, Some(&hash));
             index_note_content(ws, new_child_rel, &new_child_abs, &raw, &hash, false)?;
         }
         updated_links += rewrite_wikilinks_across_workspace(
@@ -620,7 +658,12 @@ pub fn delete_note_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), AppEr
         )));
     }
     snapshot_before_delete(ws, rel_path, &abs_path)?;
-    trash_path(&abs_path)?;
+    ws.record_self_write(rel_path, None);
+    if let Err(err) = trash_path(&abs_path) {
+        ws.clear_self_write_if_matches(rel_path, None);
+        return Err(err);
+    }
+    ws.record_self_write(rel_path, None);
     ws.db.delete_page_by_rel_path(rel_path)?;
     Ok(())
 }
@@ -639,10 +682,12 @@ pub fn delete_folder_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), App
     let tree = scan_workspace_tree(&ws.root)?;
     let mut all_files = Vec::new();
     flatten_tree_files(&tree, &mut all_files);
+    let mut deleted_rels: Vec<String> = Vec::new();
     for child_rel in all_files.into_iter().filter(|p| p.starts_with(&prefix)) {
         if let Ok(child_abs) = resolve_safe_path(&ws.root, &child_rel, true) {
             snapshot_before_delete(ws, &child_rel, &child_abs)?;
         }
+        deleted_rels.push(child_rel);
     }
 
     let indexed_paths: Vec<String> = ws
@@ -652,7 +697,26 @@ pub fn delete_folder_impl(ws: &WorkspaceState, rel_path: &str) -> Result<(), App
         .filter(|p| p.starts_with(&prefix))
         .collect();
 
-    trash_path(&abs_path)?;
+    let mut seen_deleted = std::collections::HashSet::new();
+    let mut all_deleted = Vec::new();
+    for p in deleted_rels.into_iter().chain(indexed_paths.iter().cloned()) {
+        if seen_deleted.insert(p.clone()) {
+            all_deleted.push(p);
+        }
+    }
+
+    for p in &all_deleted {
+        ws.record_self_write(p, None);
+    }
+    if let Err(err) = trash_path(&abs_path) {
+        for p in &all_deleted {
+            ws.clear_self_write_if_matches(p, None);
+        }
+        return Err(err);
+    }
+    for p in &all_deleted {
+        ws.record_self_write(p, None);
+    }
     for p in indexed_paths {
         ws.db.delete_page_by_rel_path(&p)?;
     }

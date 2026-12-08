@@ -2,12 +2,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use notify::RecommendedWatcher;
+use notify_debouncer_mini::Debouncer;
 use nyatat_core::db::IndexDb;
 use nyatat_core::error::AppError;
-use nyatat_core::fs_ops::{atomic_write_lf, is_ignored_path, resolve_safe_path, sha256_hex};
+use nyatat_core::fs_ops::{
+    atomic_write_lf, is_ignored_path, normalize_lf_and_strip_bom, resolve_safe_path, sha256_hex,
+};
 use nyatat_core::models::{
     FileTreeNode, NoteDocument, SaveNoteResult, SnapshotEntry, SnapshotReason,
 };
@@ -91,6 +95,16 @@ pub struct AppConfigResponse {
 /// Minimum elapsed seconds between automatic periodic snapshots for a note.
 pub const PERIODIC_SNAPSHOT_INTERVAL_SECS: i64 = 300;
 
+/// Time-to-live for hash-aware self-write suppression entries in `WorkspaceState::self_writes`.
+pub const SELF_WRITE_TTL: Duration = Duration::from_secs(2);
+
+/// Recorded self-initiated filesystem mutation used by the watcher to classify `"self"` vs `"external"`.
+#[derive(Debug, Clone)]
+pub struct SelfWriteEntry {
+    pub hash: Option<String>,
+    pub expires_at: Instant,
+}
+
 /// Active workspace runtime state shared across IPC commands, protocol handler, and reminder ticker.
 pub struct WorkspaceState {
     pub root: PathBuf,
@@ -99,6 +113,7 @@ pub struct WorkspaceState {
     pub snapshots: Arc<SnapshotStore>,
     pub config_path: PathBuf,
     pub is_indexing: Arc<AtomicBool>,
+    pub self_writes: Arc<RwLock<HashMap<String, SelfWriteEntry>>>,
 }
 
 pub fn should_take_periodic_snapshot(latest_created_at: Option<&str>, now: DateTime<Utc>) -> bool {
@@ -137,7 +152,58 @@ impl WorkspaceState {
             snapshots,
             config_path,
             is_indexing: Arc::new(AtomicBool::new(false)),
+            self_writes: Arc::new(RwLock::new(HashMap::new())),
         }
+    }
+
+    pub fn record_self_write(&self, rel_path: &str, hash: Option<&str>) {
+        let now = Instant::now();
+        let key = normalize_self_write_key(rel_path);
+        if let Ok(mut guard) = self.self_writes.write() {
+            guard.retain(|_, entry| entry.expires_at > now);
+            guard.insert(
+                key,
+                SelfWriteEntry {
+                    hash: hash.map(str::to_string),
+                    expires_at: now + SELF_WRITE_TTL,
+                },
+            );
+        }
+    }
+
+    pub fn clear_self_write_if_matches(&self, rel_path: &str, hash: Option<&str>) {
+        let key = normalize_self_write_key(rel_path);
+        if let Ok(mut guard) = self.self_writes.write() {
+            if let Some(entry) = guard.get(&key) {
+                if entry.hash.as_deref() == hash {
+                    guard.remove(&key);
+                }
+            }
+        }
+    }
+
+    pub fn classify_file_change(&self, rel_path: &str, disk_hash: &str) -> &'static str {
+        let now = Instant::now();
+        let key = normalize_self_write_key(rel_path);
+        if let Ok(guard) = self.self_writes.read() {
+            if let Some(entry) = guard.get(&key) {
+                if entry.expires_at > now && entry.hash.as_deref() == Some(disk_hash) {
+                    return "self";
+                }
+            }
+        }
+        "external"
+    }
+
+    pub fn is_self_delete(&self, rel_path: &str) -> bool {
+        let now = Instant::now();
+        let key = normalize_self_write_key(rel_path);
+        if let Ok(guard) = self.self_writes.read() {
+            if let Some(entry) = guard.get(&key) {
+                return entry.expires_at > now && entry.hash.is_none();
+            }
+        }
+        false
     }
 
     /// Captures a snapshot when `rel_path` is not ignored and either `reason` is explicitly
@@ -185,6 +251,7 @@ pub struct AppState {
     pub minimize_to_tray: Arc<AtomicBool>,
     pub indexing_generation: Arc<AtomicU64>,
     pub config_lock: Arc<Mutex<()>>,
+    pub watcher_handle: Mutex<Option<Debouncer<RecommendedWatcher>>>,
 }
 
 impl AppState {
@@ -197,6 +264,7 @@ impl AppState {
             minimize_to_tray: Arc::new(AtomicBool::new(initial_cfg.minimize_to_tray)),
             indexing_generation: Arc::new(AtomicU64::new(0)),
             config_lock: Arc::new(Mutex::new(())),
+            watcher_handle: Mutex::new(None),
         }
     }
 
@@ -422,6 +490,10 @@ pub fn index_note_content(
     Ok((page_id, updated_at))
 }
 
+pub fn normalize_self_write_key(rel_path: &str) -> String {
+    rel_path.replace('\\', "/").trim_start_matches('/').to_string()
+}
+
 pub fn write_and_index_note(
     ws: &WorkspaceState,
     rel_path: &str,
@@ -429,9 +501,21 @@ pub fn write_and_index_note(
     content: &str,
     is_initial_scan: bool,
 ) -> Result<SaveNoteResult, AppError> {
-    let content_hash = atomic_write_lf(abs_path, content)?;
+    let normalized = normalize_lf_and_strip_bom(content.as_bytes())?;
+    let pre_hash = sha256_hex(&normalized);
+    ws.record_self_write(rel_path, Some(&pre_hash));
+
+    let content_hash = match atomic_write_lf(abs_path, &normalized) {
+        Ok(hash) => hash,
+        Err(err) => {
+            ws.clear_self_write_if_matches(rel_path, Some(&pre_hash));
+            return Err(err);
+        }
+    };
+    ws.record_self_write(rel_path, Some(&content_hash));
+
     let (id, updated_at) =
-        index_note_content(ws, rel_path, abs_path, content, &content_hash, is_initial_scan)?;
+        index_note_content(ws, rel_path, abs_path, &normalized, &content_hash, is_initial_scan)?;
     Ok(SaveNoteResult {
         content_hash,
         updated_at,

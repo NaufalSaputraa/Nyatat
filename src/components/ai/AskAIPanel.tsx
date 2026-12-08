@@ -269,7 +269,7 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
       role="complementary"
       aria-labelledby={headingId}
       data-testid="ask-ai-panel"
-      className="flex h-full w-[380px] max-w-[92vw] shrink-0 flex-col border-l"
+      className="nyatat-no-print flex h-full w-[380px] max-w-[92vw] shrink-0 flex-col border-l"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-elevated)",

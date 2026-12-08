@@ -52,6 +52,9 @@ export const en = {
     aiSettings: "AI Settings",
     importNotion: "Import Notion",
     diagnostics: "Health Diagnostics",
+    splitView: "Split View",
+    closeSplitView: "Close Split View",
+    exportPdf: "Export PDF (Ctrl+P)",
     themeLight: "Theme: Light",
     themeDark: "Theme: Dark",
     themeSystem: "Theme: System",
@@ -171,6 +174,15 @@ export const en = {
     convertingToTask: "Converting...",
     historyButton: "Version history",
     blockAi: "Ask AI",
+    tocTitle: "Table of contents",
+    tocExpand: "Expand outline",
+    tocCollapse: "Collapse outline",
+    tocEmpty: "No headings",
+  },
+  splitView: {
+    paneLabel: "Split view pane",
+    close: "Close split view",
+    loading: "Loading note...",
   },
   views: {
     list: "List",
@@ -437,6 +449,9 @@ export interface Translations {
     aiSettings: string;
     importNotion: string;
     diagnostics: string;
+    splitView: string;
+    closeSplitView: string;
+    exportPdf: string;
     themeLight: string;
     themeDark: string;
     themeSystem: string;
@@ -555,6 +570,15 @@ export interface Translations {
     convertingToTask: string;
     historyButton: string;
     blockAi: string;
+    tocTitle: string;
+    tocExpand: string;
+    tocCollapse: string;
+    tocEmpty: string;
+  };
+  splitView: {
+    paneLabel: string;
+    close: string;
+    loading: string;
   };
   views: {
     list: string;

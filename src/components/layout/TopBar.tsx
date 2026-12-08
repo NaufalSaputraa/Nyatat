@@ -5,12 +5,14 @@ import {
   Bot,
   CalendarDays,
   CheckSquare,
+  Columns2,
   FileArchive,
   FileText,
   Folder,
   Monitor,
   Moon,
   PanelLeft,
+  Printer,
   Search,
   Settings,
   Sparkles,
@@ -21,6 +23,7 @@ import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { useEditorStore } from "../../stores/editorStore";
 import { useWorkspaceStore, type TabKind } from "../../stores/workspaceStore";
+import type { FileTreeNode } from "../../types/ipc";
 
 interface TopBarProps {
   onOpenSmartInput?: () => void;
@@ -28,8 +31,26 @@ interface TopBarProps {
   onOpenAiSettings?: () => void;
   onOpenNotionImport?: () => void;
   onOpenDiagnostics?: () => void;
+  onExportPdf?: () => void;
   askAiOpen?: boolean;
   onToggleAskAi?: () => void;
+}
+
+function findFirstTreeNotePath(
+  nodes: FileTreeNode[],
+  excludeRelPath?: string
+): string | null {
+  for (const node of nodes) {
+    if (node.isDir) {
+      if (node.children) {
+        const found = findFirstTreeNotePath(node.children, excludeRelPath);
+        if (found) return found;
+      }
+    } else if (node.relPath !== excludeRelPath) {
+      return node.relPath;
+    }
+  }
+  return null;
 }
 
 function TabIcon({ kind }: { kind: TabKind }) {
@@ -51,10 +72,13 @@ export function TopBar({
   onOpenAiSettings,
   onOpenNotionImport,
   onOpenDiagnostics,
+  onExportPdf,
   askAiOpen = false,
   onToggleAskAi,
 }: TopBarProps) {
   const {
+    workspaceInfo,
+    tree,
     language,
     theme,
     tabs,
@@ -62,20 +86,36 @@ export function TopBar({
     history,
     historyIndex,
     sidebarCollapsed,
+    splitPanePath,
     toggleSidebar,
     goBack,
     goForward,
     activateTab,
     closeTab,
+    openInSplitPane,
+    closeSplitPane,
     cycleTheme,
     setLanguage,
   } = useWorkspaceStore();
 
   const documentsByPath = useEditorStore((s) => s.documentsByPath);
+  const editorActiveRelPath = useEditorStore((s) => s.activeRelPath);
   const copy = language === "id" ? id : en;
 
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex >= 0 && historyIndex < history.length - 1;
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  const currentRelPath = activeTab?.relPath ?? editorActiveRelPath ?? undefined;
+  const splitTargetPath =
+    tabs.find(
+      (t) =>
+        t.id !== activeTabId &&
+        (t.kind === "note" || t.kind === "today") &&
+        Boolean(t.relPath)
+    )?.relPath ??
+    findFirstTreeNotePath(tree, currentRelPath) ??
+    currentRelPath ??
+    null;
 
   const themeLabel =
     theme === "dark"
@@ -88,7 +128,7 @@ export function TopBar({
 
   return (
     <header
-      className="flex h-11 shrink-0 items-center gap-1 border-b px-2 select-none"
+      className="nyatat-no-print flex h-11 shrink-0 items-center gap-1 border-b px-2 select-none"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-canvas)",
@@ -270,6 +310,48 @@ export function TopBar({
           className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           <ThemeIcon className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (splitPanePath) {
+              closeSplitPane();
+            } else if (splitTargetPath) {
+              void openInSplitPane(splitTargetPath);
+            }
+          }}
+          disabled={!splitPanePath && (!workspaceInfo || !splitTargetPath)}
+          aria-label={
+            splitPanePath ? copy.topBar.closeSplitView : copy.topBar.splitView
+          }
+          aria-pressed={Boolean(splitPanePath)}
+          title={
+            splitPanePath ? copy.topBar.closeSplitView : copy.topBar.splitView
+          }
+          data-testid="topbar-split-view-button"
+          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          style={
+            splitPanePath
+              ? {
+                  backgroundColor: "var(--bg-active)",
+                  color: "var(--accent)",
+                }
+              : undefined
+          }
+        >
+          <Columns2 className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (onExportPdf ? onExportPdf() : window.print())}
+          aria-label={copy.topBar.exportPdf}
+          title={copy.topBar.exportPdf}
+          data-testid="topbar-export-pdf-button"
+          className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        >
+          <Printer className="h-4 w-4" aria-hidden="true" />
         </button>
 
         {onToggleAskAi && (

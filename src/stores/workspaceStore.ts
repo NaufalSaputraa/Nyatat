@@ -56,6 +56,7 @@ interface WorkspaceState {
   history: NavHistoryEntry[];
   historyIndex: number;
   sidePeekRelPath: string | null;
+  splitPanePath: string | null;
   error: string | null;
 
   initializeApp: () => Promise<void>;
@@ -76,6 +77,8 @@ interface WorkspaceState {
 
   openSidePeek: (relPath: string) => void;
   closeSidePeek: () => void;
+  openInSplitPane: (relPath: string) => Promise<void>;
+  closeSplitPane: () => void;
 
   toggleSidebar: () => void;
   toggleFolderExpanded: (relPath: string) => void;
@@ -299,6 +302,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     history: [],
     historyIndex: -1,
     sidePeekRelPath: null,
+    splitPanePath: null,
     error: null,
 
     initializeApp: async () => {
@@ -386,6 +390,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           history: [],
           historyIndex: -1,
           sidePeekRelPath: null,
+          splitPanePath: null,
         });
 
         if (
@@ -630,6 +635,20 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       set({ sidePeekRelPath: null });
     },
 
+    openInSplitPane: async (relPath) => {
+      set({ splitPanePath: relPath });
+      if (!useEditorStore.getState().documentsByPath[relPath]) {
+        await useEditorStore
+          .getState()
+          .loadNoteInBackground(relPath)
+          .catch(() => undefined);
+      }
+    },
+
+    closeSplitPane: () => {
+      set({ splitPanePath: null });
+    },
+
     toggleSidebar: () => {
       set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed }));
     },
@@ -747,6 +766,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             state.sidePeekRelPath === oldRelPath
               ? newRelPath
               : state.sidePeekRelPath,
+          splitPanePath:
+            state.splitPanePath === oldRelPath
+              ? newRelPath
+              : state.splitPanePath,
         };
       });
       void get().refreshTree().catch(() => undefined);
@@ -774,6 +797,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         history: [],
         historyIndex: -1,
         sidePeekRelPath: null,
+        splitPanePath: null,
         error: null,
       });
     },

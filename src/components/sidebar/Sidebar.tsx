@@ -45,7 +45,7 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Workspace navigation"
-      className="flex h-full w-[260px] shrink-0 flex-col border-r select-none"
+      className="nyatat-no-print flex h-full w-[260px] shrink-0 flex-col border-r select-none"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-sidebar)",

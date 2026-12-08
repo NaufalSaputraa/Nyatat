@@ -37,7 +37,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
       role="complementary"
       aria-label={`${copy.sidePeek.title}: ${displayTitle}`}
       data-testid="side-peek-drawer"
-      className="flex h-full w-[480px] max-w-[90vw] shrink-0 flex-col border-l"
+      className="nyatat-no-print flex h-full w-[480px] max-w-[90vw] shrink-0 flex-col border-l"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-elevated)",

@@ -33,6 +33,7 @@ interface EditorState {
   isDirty: boolean;
   isLoading: boolean;
   openNote: (relPath: string) => Promise<NoteDocument>;
+  loadNoteInBackground: (relPath: string) => Promise<NoteDocument>;
   reloadNoteFromDisk: (relPath: string) => Promise<NoteDocument>;
   setActiveDocument: (doc: NoteDocument) => void;
   scheduleSaveNote: (relPath: string, payload: SaveNoteOptions) => void;
@@ -145,6 +146,47 @@ function buildCopySavePayload(session: DocumentSession): SaveNoteOptions | null 
   };
 }
 
+function buildUpsertedSessionState(
+  state: EditorState,
+  doc: NoteDocument,
+  activate: boolean
+): Partial<EditorState> {
+  const existing = state.documentsByPath[doc.relPath];
+  const nextSession: DocumentSession = existing?.isDirty
+    ? {
+        ...existing,
+        error: null,
+        deletedOnDisk: false,
+        conflict:
+          existing.baseHash !== doc.contentHash
+            ? { diskHash: doc.contentHash, diskContent: doc.rawContent }
+            : null,
+      }
+    : {
+        document: doc,
+        baseHash: doc.contentHash,
+        pendingBodyMarkdown: undefined,
+        pendingRawContent: undefined,
+        isDirty: false,
+        isSaving: existing?.isSaving ?? false,
+        lastSavedAt: doc.updatedAt,
+        error: null,
+        conflict: null,
+        deletedOnDisk: false,
+        revision: existing ? existing.revision : 0,
+      };
+
+  const nextDocs: Record<string, DocumentSession> = {
+    ...state.documentsByPath,
+    [doc.relPath]: nextSession,
+  };
+  return {
+    ...(activate ? { activeRelPath: doc.relPath } : {}),
+    documentsByPath: nextDocs,
+    isDirty: computeAnyDirty(nextDocs),
+  };
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   activeRelPath: null,
   documentsByPath: {},
@@ -152,50 +194,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   isLoading: false,
 
   setActiveDocument: (doc) => {
-    set((state) => {
-      const existing = state.documentsByPath[doc.relPath];
-      if (existing?.isDirty) {
-        const diskChanged = existing.baseHash !== doc.contentHash;
-        const nextDocs: Record<string, DocumentSession> = {
-          ...state.documentsByPath,
-          [doc.relPath]: {
-            ...existing,
-            error: null,
-            deletedOnDisk: false,
-            conflict: diskChanged
-              ? { diskHash: doc.contentHash, diskContent: doc.rawContent }
-              : null,
-          },
-        };
-        return {
-          activeRelPath: doc.relPath,
-          documentsByPath: nextDocs,
-          isDirty: computeAnyDirty(nextDocs),
-        };
-      }
-
-      const nextDocs: Record<string, DocumentSession> = {
-        ...state.documentsByPath,
-        [doc.relPath]: {
-          document: doc,
-          baseHash: doc.contentHash,
-          pendingBodyMarkdown: undefined,
-          pendingRawContent: undefined,
-          isDirty: false,
-          isSaving: existing?.isSaving ?? false,
-          lastSavedAt: doc.updatedAt,
-          error: null,
-          conflict: null,
-          deletedOnDisk: false,
-          revision: existing ? existing.revision : 0,
-        },
-      };
-      return {
-        activeRelPath: doc.relPath,
-        documentsByPath: nextDocs,
-        isDirty: computeAnyDirty(nextDocs),
-      };
-    });
+    set((state) => buildUpsertedSessionState(state, doc, true));
   },
 
   openNote: async (relPath) => {
@@ -209,6 +208,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ isLoading: false });
       throw err;
     }
+  },
+
+  loadNoteInBackground: async (relPath) => {
+    const doc = await readNote(relPath);
+    set((state) => buildUpsertedSessionState(state, doc, false));
+    return doc;
   },
 
   reloadNoteFromDisk: async (relPath) => {

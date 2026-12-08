@@ -1,0 +1,138 @@
+@page {
+  margin: 16mm 18mm;
+}
+
+@media print {
+  html,
+  body,
+  #root,
+  [data-theme="dark"] {
+    color-scheme: light !important;
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #111111 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+    --bg-canvas: #ffffff;
+    --bg-sidebar: #f6f6f6;
+    --bg-card: #ffffff;
+    --bg-elevated: #ffffff;
+    --border-subtle: #d4d4d8;
+    --border-strong: #a1a1aa;
+    --text-primary: #111111;
+    --text-secondary: #444444;
+    --accent: #9a3412;
+    --accent-hover: #7c2d12;
+    --accent-soft: #ffedd5;
+  }
+
+  /* Hide app chrome, sidebars, drawers, split pane, floating menus, and UI buttons */
+  .nyatat-no-print,
+  aside,
+  header,
+  nav,
+  button,
+  [data-testid="side-peek-drawer"],
+  [data-testid="snapshot-drawer"],
+  [data-testid="ask-ai-panel"],
+  [data-testid="split-editor-pane"],
+  [data-testid="mini-toc"],
+  [data-testid="slash-menu"],
+  [data-testid="wikilink-autocomplete"],
+  [data-testid="inline-ai-menu"],
+  [data-testid="math-editor-popover"],
+  [role="dialog"],
+  [role="menu"],
+  [role="listbox"],
+  [role="status"] {
+    display: none !important;
+  }
+
+  /* Expand root shell and primary editor canvas to full page width */
+  .h-screen,
+  .w-screen,
+  .overflow-hidden,
+  .nyatat-scroll,
+  main,
+  [data-testid="primary-editor-pane"],
+  [data-testid="nyatat-editor"] {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+  }
+
+  /* Clean typography & input rendering for printed note title */
+  [data-testid="nyatat-editor"] input {
+    border: none !important;
+    background: transparent !important;
+    color: #111111 !important;
+    padding-left: 0 !important;
+  }
+
+  .nyatat-editor-prose {
+    color: #111111 !important;
+    font-size: 11.5pt !important;
+    line-height: 1.6 !important;
+    max-width: 100% !important;
+  }
+
+  .nyatat-editor-prose a {
+    color: #111111 !important;
+    text-decoration: underline !important;
+  }
+
+  .nyatat-editor-prose pre,
+  .nyatat-editor-prose code {
+    background-color: #f6f6f6 !important;
+    color: #111111 !important;
+    border-color: #d4d4d8 !important;
+  }
+
+  .nyatat-editor-prose th {
+    background-color: #f4f4f5 !important;
+    color: #111111 !important;
+  }
+
+  .nyatat-editor-prose th,
+  .nyatat-editor-prose td {
+    border-color: #a1a1aa !important;
+    color: #111111 !important;
+  }
+
+  .nyatat-editor-prose .nyatat-callout {
+    background-color: #f8fafc !important;
+    color: #111111 !important;
+  }
+
+  /* Clean pagination and page-break rules */
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  pre,
+  blockquote,
+  table,
+  tr,
+  img,
+  .nyatat-callout,
+  .tiptap-mathematics-render[data-type="block-math"],
+  [data-type="details"] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

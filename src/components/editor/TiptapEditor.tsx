@@ -41,6 +41,7 @@ import { InlineAIMenu } from "../ai/InlineAIMenu";
 import { ExternalConflictBanner } from "../banners/ExternalConflictBanner";
 import { BacklinksPanel } from "./BacklinksPanel";
 import { FindReplaceBar } from "./FindReplaceBar";
+import { MiniTOC, extractHeadingsFromMarkdown, type TocHeading } from "./MiniTOC";
 import { PageHeader } from "./PageHeader";
 import { PropertiesPanel } from "./PropertiesPanel";
 import {
@@ -190,7 +191,7 @@ interface RawMatchRange {
 }
 
 interface TiptapEditorProps {
-  relPath: string;
+  relPath?: string;
   compact?: boolean;
   onEditorReady?: (editor: Editor) => void;
 }
@@ -252,11 +253,13 @@ function resolveCaretCoords(editor: Editor, pos: number): { top: number; left: n
 }
 
 export function TiptapEditor({
-  relPath,
+  relPath: relPathProp,
   compact = false,
   onEditorReady,
 }: TiptapEditorProps) {
-  const session = useEditorStore((s) => s.documentsByPath[relPath]);
+  const activeRelPath = useEditorStore((s) => s.activeRelPath);
+  const relPath = relPathProp ?? activeRelPath ?? "";
+  const session = useEditorStore((s) => (relPath ? s.documentsByPath[relPath] : undefined));
   const scheduleSaveNote = useEditorStore((s) => s.scheduleSaveNote);
   const language = useWorkspaceStore((s) => s.language);
   const folderViews = useWorkspaceStore((s) => s.folderViews);
@@ -275,6 +278,7 @@ export function TiptapEditor({
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [focusTrigger, setFocusTrigger] = useState(0);
   const [docSearchRevision, setDocSearchRevision] = useState(0);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
 
   const [slashState, setSlashState] = useState<SlashState>({
     isOpen: false,
@@ -958,6 +962,7 @@ export function TiptapEditor({
     setAssetError(null);
     setHistoryOpen(false);
     setSelectionInfo(null);
+    setActiveHeadingId(null);
     setInlineAiState((prev) =>
       prev.isOpen ? { ...prev, isOpen: false } : prev
     );
@@ -1326,6 +1331,97 @@ export function TiptapEditor({
   const wordCount = countWords(mode === "raw" ? rawDraft : currentBody);
   const readingMinutes = Math.max(1, Math.ceil(wordCount / 200));
 
+  const tocHeadings = useMemo(
+    () => extractHeadingsFromMarkdown(mode === "raw" ? rawDraft : currentBody),
+    [currentBody, mode, rawDraft]
+  );
+
+  const handleJumpToHeading = useCallback(
+    (heading: TocHeading) => {
+      setActiveHeadingId(heading.id);
+
+      if (mode === "raw") {
+        const textarea = rawTextareaRef.current;
+        if (!textarea) return;
+        const lines = rawDraft.replace(/\r\n?/g, "\n").split("\n");
+        let charOffset = 0;
+        let seenCount = 0;
+        for (const line of lines) {
+          const match = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+          if (match && match[1].length === heading.level) {
+            const plain = match[2].trim();
+            if (plain === heading.text || plain.includes(heading.text)) {
+              if (seenCount === heading.occurrence) {
+                textarea.focus();
+                textarea.setSelectionRange(charOffset, charOffset + line.length);
+                return;
+              }
+              seenCount += 1;
+            }
+          }
+          charOffset += line.length + 1;
+        }
+        return;
+      }
+
+      const proseRoot = containerRef.current?.querySelector(".ProseMirror");
+      if (proseRoot) {
+        const domHeadings = Array.from(
+          proseRoot.querySelectorAll("h1, h2, h3")
+        ) as HTMLElement[];
+        let matchOccurrence = 0;
+        let targetEl: HTMLElement | null = null;
+        for (const el of domHeadings) {
+          const elLevel = Number(el.tagName.slice(1));
+          const elText = (el.textContent ?? "").trim();
+          if (elLevel === heading.level && elText === heading.text) {
+            if (matchOccurrence === heading.occurrence) {
+              targetEl = el;
+              break;
+            }
+            matchOccurrence += 1;
+          }
+        }
+        if (!targetEl) {
+          const fallbackIdx = tocHeadings.findIndex((h) => h.id === heading.id);
+          if (fallbackIdx >= 0 && fallbackIdx < domHeadings.length) {
+            targetEl = domHeadings[fallbackIdx];
+          }
+        }
+        if (targetEl && typeof targetEl.scrollIntoView === "function") {
+          targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+
+      if (editor && !editor.isDestroyed) {
+        let pmOccurrence = 0;
+        let targetPos: number | null = null;
+        editor.state.doc.descendants((node, pos) => {
+          if (targetPos !== null) return false;
+          if (
+            node.type.name === "heading" &&
+            Number(node.attrs?.level) === heading.level &&
+            node.textContent.trim() === heading.text
+          ) {
+            if (pmOccurrence === heading.occurrence) {
+              targetPos = pos + 1;
+              return false;
+            }
+            pmOccurrence += 1;
+          }
+          return true;
+        });
+        if (targetPos !== null) {
+          editor
+            .chain()
+            .setTextSelection(Math.min(targetPos, editor.state.doc.content.size))
+            .run();
+        }
+      }
+    },
+    [editor, mode, rawDraft, tocHeadings]
+  );
+
   return (
     <div
       ref={containerRef}
@@ -1334,7 +1430,7 @@ export function TiptapEditor({
         compact ? "max-w-full gap-3" : "max-w-[700px] gap-4 px-6 py-6"
       }`}
     >
-      <div className="flex items-center justify-end gap-1.5">
+      <div className="nyatat-no-print flex items-center justify-end gap-1.5">
         {mode === "doc" && selectionInfo && editor && (
           <button
             type="button"
@@ -1554,6 +1650,15 @@ export function TiptapEditor({
         frontmatter={doc.frontmatter}
         folderColumns={folderColumns}
       />
+
+      {tocHeadings.length > 0 && (
+        <MiniTOC
+          headings={tocHeadings}
+          activeHeadingId={activeHeadingId ?? tocHeadings[0]?.id ?? null}
+          onJumpToHeading={handleJumpToHeading}
+          defaultCollapsed={compact}
+        />
+      )}
 
       {mode === "doc" ? (
         <div className="relative flex-1">
@@ -1913,11 +2018,13 @@ export function TiptapEditor({
         />
       )}
 
-      <BacklinksPanel
-        pageId={doc.id}
-        relPath={doc.relPath}
-        refreshToken={doc.contentHash}
-      />
+      <div className="nyatat-no-print">
+        <BacklinksPanel
+          pageId={doc.id}
+          relPath={doc.relPath}
+          refreshToken={doc.contentHash}
+        />
+      </div>
 
       <SnapshotDrawer
         isOpen={historyOpen}
@@ -1926,7 +2033,7 @@ export function TiptapEditor({
       />
 
       <footer
-        className="tabular-nums flex items-center justify-between border-t pt-2 text-[11px]"
+        className="nyatat-no-print tabular-nums flex items-center justify-between border-t pt-2 text-[11px]"
         style={{
           borderColor: "var(--border-subtle)",
           color: "var(--text-secondary)",

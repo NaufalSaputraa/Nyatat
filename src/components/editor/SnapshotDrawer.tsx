@@ -237,7 +237,7 @@ export function SnapshotDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/35"
+      className="nyatat-no-print fixed inset-0 z-50 flex justify-end bg-black/35"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();

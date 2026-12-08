@@ -58,12 +58,17 @@ export function AppShell({
     goForward,
     toggleSidebar,
     closeSidePeek,
+    splitPanePath,
+    closeSplitPane,
   } = useWorkspaceStore();
 
   const activeSession = useEditorStore((s) => {
     const activeTab = tabs.find((t) => t.id === activeTabId);
     return activeTab?.relPath ? s.documentsByPath[activeTab.relPath] : undefined;
   });
+  const splitSession = useEditorStore((s) =>
+    splitPanePath ? s.documentsByPath[splitPanePath] : undefined
+  );
 
   const activeToast = useTaskStore((s) => s.activeToast);
   const undoLastAction = useTaskStore((s) => s.undoLastAction);
@@ -160,6 +165,14 @@ export function AppShell({
       } else if ((event.ctrlKey || event.metaKey) && event.key === "\\") {
         event.preventDefault();
         toggleSidebar();
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "p"
+      ) {
+        event.preventDefault();
+        window.print();
       } else if (event.key === "Escape" && !event.defaultPrevented) {
         if (useWorkspaceStore.getState().sidePeekRelPath) {
           event.preventDefault();
@@ -252,7 +265,7 @@ export function AppShell({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-between gap-2 border-b px-4 py-2 text-xs"
+            className="nyatat-no-print flex items-center justify-between gap-2 border-b px-4 py-2 text-xs"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--accent-soft)",
@@ -279,129 +292,201 @@ export function AppShell({
           </div>
         )}
 
-        <ErrorBoundary label="Main Canvas">
-          <main className="nyatat-scroll relative min-h-0 flex-1 overflow-y-auto">
-            {!workspaceInfo ? (
-              <div className="flex h-full items-center justify-center p-6">
-                <div
-                  className="w-full max-w-md rounded-xl border p-6"
-                  style={{
-                    borderColor: "var(--border-subtle)",
-                    backgroundColor: "var(--bg-card)",
-                  }}
-                >
-                  <div className="mb-4 flex items-center gap-2.5">
-                    <FolderOpen
-                      className="h-6 w-6"
-                      style={{ color: "var(--accent)" }}
-                      aria-hidden="true"
-                    />
-                    <h1 className="text-lg font-semibold tracking-tight">
-                      {copy.workspace.welcomeTitle}
-                    </h1>
-                  </div>
-
-                  <p
-                    className="mb-5 text-sm leading-relaxed"
-                    style={{ color: "var(--text-secondary)" }}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <ErrorBoundary label="Main Canvas">
+            <main
+              data-testid="primary-editor-pane"
+              className="nyatat-scroll relative min-h-0 min-w-0 flex-1 overflow-y-auto"
+            >
+              {!workspaceInfo ? (
+                <div className="flex h-full items-center justify-center p-6">
+                  <div
+                    className="w-full max-w-md rounded-xl border p-6"
+                    style={{
+                      borderColor: "var(--border-subtle)",
+                      backgroundColor: "var(--bg-card)",
+                    }}
                   >
-                    {copy.workspace.welcomeDescription}
-                  </p>
-
-                  {error && (
-                    <p
-                      role="alert"
-                      className="mb-4 rounded-md border px-3 py-2 text-xs"
-                      style={{
-                        borderColor: "var(--danger)",
-                        color: "var(--danger)",
-                      }}
-                    >
-                      {error}
-                    </p>
-                  )}
-
-                  <div className="space-y-3">
-                    <button
-                      type="button"
-                      onClick={() => void handleChooseFolder()}
-                      className="w-full rounded-lg px-4 py-2 text-sm font-medium transition-colors"
-                      style={{
-                        backgroundColor: "var(--accent)",
-                        color: "var(--accent-fg)",
-                      }}
-                    >
-                      {copy.workspace.chooseFolder}
-                    </button>
-
-                    <form
-                      onSubmit={(e) => void handleOpenManualPath(e)}
-                      className="flex gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={manualPath}
-                        onChange={(e) => setManualPath(e.target.value)}
-                        placeholder={copy.workspace.manualPathPlaceholder}
-                        className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs"
-                        style={{
-                          borderColor: "var(--border-strong)",
-                          backgroundColor: "var(--bg-canvas)",
-                          color: "var(--text-primary)",
-                        }}
+                    <div className="mb-4 flex items-center gap-2.5">
+                      <FolderOpen
+                        className="h-6 w-6"
+                        style={{ color: "var(--accent)" }}
+                        aria-hidden="true"
                       />
-                      <button
-                        type="submit"
-                        className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
-                        style={{ borderColor: "var(--border-strong)" }}
+                      <h1 className="text-lg font-semibold tracking-tight">
+                        {copy.workspace.welcomeTitle}
+                      </h1>
+                    </div>
+
+                    <p
+                      className="mb-5 text-sm leading-relaxed"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {copy.workspace.welcomeDescription}
+                    </p>
+
+                    {error && (
+                      <p
+                        role="alert"
+                        className="mb-4 rounded-md border px-3 py-2 text-xs"
+                        style={{
+                          borderColor: "var(--danger)",
+                          color: "var(--danger)",
+                        }}
                       >
-                        {copy.workspace.openPathButton}
+                        {error}
+                      </p>
+                    )}
+
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => void handleChooseFolder()}
+                        className="w-full rounded-lg px-4 py-2 text-sm font-medium transition-colors"
+                        style={{
+                          backgroundColor: "var(--accent)",
+                          color: "var(--accent-fg)",
+                        }}
+                      >
+                        {copy.workspace.chooseFolder}
                       </button>
-                    </form>
+
+                      <form
+                        onSubmit={(e) => void handleOpenManualPath(e)}
+                        className="flex gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={manualPath}
+                          onChange={(e) => setManualPath(e.target.value)}
+                          placeholder={copy.workspace.manualPathPlaceholder}
+                          className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-xs"
+                          style={{
+                            borderColor: "var(--border-strong)",
+                            backgroundColor: "var(--bg-canvas)",
+                            color: "var(--text-primary)",
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                          style={{ borderColor: "var(--border-strong)" }}
+                        >
+                          {copy.workspace.openPathButton}
+                        </button>
+                      </form>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : !activeTab ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                <CalendarDays
-                  className="h-8 w-8"
-                  style={{ color: "var(--accent)" }}
-                  aria-hidden="true"
-                />
-                <h1 className="text-base font-semibold">
-                  {copy.workspace.emptyTabTitle}
-                </h1>
-                <p
-                  className="max-w-sm text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {copy.workspace.emptyTabHint}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void openTodayTab()}
-                  className="mt-1 rounded-lg px-4 py-2 text-xs font-medium"
+              ) : !activeTab ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                  <CalendarDays
+                    className="h-8 w-8"
+                    style={{ color: "var(--accent)" }}
+                    aria-hidden="true"
+                  />
+                  <h1 className="text-base font-semibold">
+                    {copy.workspace.emptyTabTitle}
+                  </h1>
+                  <p
+                    className="max-w-sm text-sm"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {copy.workspace.emptyTabHint}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void openTodayTab()}
+                    className="mt-1 rounded-lg px-4 py-2 text-xs font-medium"
+                    style={{
+                      backgroundColor: "var(--accent)",
+                      color: "var(--accent-fg)",
+                    }}
+                  >
+                    {copy.sidebar.today}
+                  </button>
+                </div>
+              ) : renderMainTab ? (
+                renderMainTab(activeTab)
+              ) : (
+                renderDefaultTab(activeTab)
+              )}
+            </main>
+          </ErrorBoundary>
+
+          {workspaceInfo && splitPanePath && (
+            <ErrorBoundary label="Split Editor" onReset={() => closeSplitPane()}>
+              <section
+                role="region"
+                aria-label={`${copy.splitView.paneLabel}: ${splitSession?.document.title || splitPanePath}`}
+                data-testid="split-editor-pane"
+                className="nyatat-no-print flex min-h-0 min-w-0 flex-1 flex-col border-l"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                }}
+              >
+                <div
+                  className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3"
                   style={{
-                    backgroundColor: "var(--accent)",
-                    color: "var(--accent-fg)",
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-sidebar)",
                   }}
                 >
-                  {copy.sidebar.today}
-                </button>
-              </div>
-            ) : renderMainTab ? (
-              renderMainTab(activeTab)
-            ) : (
-              renderDefaultTab(activeTab)
-            )}
-          </main>
-        </ErrorBoundary>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="truncate text-xs font-medium"
+                      style={{ color: "var(--text-primary)" }}
+                      title={splitPanePath}
+                    >
+                      {splitSession?.document.title ||
+                        splitPanePath.split("/").pop()?.replace(/\.md$/i, "") ||
+                        splitPanePath}
+                    </span>
+                    {splitSession?.isDirty && (
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: "var(--accent)" }}
+                        title={copy.topBar.unsavedChanges}
+                        aria-label={copy.topBar.unsavedChanges}
+                      />
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeSplitPane}
+                    aria-label={copy.splitView.close}
+                    title={copy.splitView.close}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="nyatat-scroll min-h-0 flex-1 overflow-y-auto p-4">
+                  {!splitSession?.document ? (
+                    <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+                      {copy.splitView.loading}
+                    </p>
+                  ) : (
+                    <TiptapEditor
+                      key={`split-${splitPanePath}`}
+                      relPath={splitPanePath}
+                      compact
+                    />
+                  )}
+                </div>
+              </section>
+            </ErrorBoundary>
+          )}
+        </div>
 
         {activeToast && (
           <div
             role="status"
             aria-live="polite"
-            className="absolute right-4 bottom-4 z-20 flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-lg"
+            className="nyatat-no-print absolute right-4 bottom-4 z-20 flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-lg"
             style={{
               borderColor: "var(--border-strong)",
               backgroundColor: "var(--bg-elevated)",

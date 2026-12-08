@@ -156,11 +156,19 @@ pub fn resolve_safe_path(
         }
     }
 
-    if std::fs::symlink_metadata(&candidate).is_ok() {
+    if let Ok(meta) = std::fs::symlink_metadata(&candidate) {
         return match dunce::canonicalize(&candidate) {
             Ok(canon_target) => {
                 ensure_within_root(&canon_root, &canon_target)?;
-                Ok(canon_target)
+                if meta.file_type().is_symlink() {
+                    Ok(canon_target)
+                } else if let (Some(canon_parent), Some(requested_leaf)) =
+                    (canon_target.parent(), clean_parts.last())
+                {
+                    Ok(canon_parent.join(requested_leaf))
+                } else {
+                    Ok(canon_target)
+                }
             }
             Err(_) => Err(AppError::SymlinkEscape(format!(
                 "Dangling or unresolvable symlink at: {rel_path}"
@@ -888,6 +896,14 @@ mod tests {
         let resolved_new = resolve_safe_path(root.path(), "Notes/Sub/New.md", false).unwrap();
         assert!(resolved_new.starts_with(dunce::canonicalize(root.path()).unwrap()));
         assert!(resolved_new.ends_with(Path::new("Notes").join("Sub").join("New.md")));
+
+        // Resolving an existing path with must_exist=false must preserve requested leaf casing
+        // so case-only renames on case-insensitive filesystems (NTFS) do not collapse to old_abs.
+        let resolved_case = resolve_safe_path(root.path(), "Notes/hello.md", false).unwrap();
+        assert_eq!(
+            resolved_case.file_name().and_then(|n| n.to_str()),
+            Some("hello.md")
+        );
 
         assert!(matches!(
             trash_path(&root.path().join("Missing.md")),

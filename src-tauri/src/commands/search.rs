@@ -2,7 +2,7 @@ use nyatat_core::error::AppError;
 use nyatat_core::models::{BacklinkItem, SearchHit};
 use serde::{Deserialize, Serialize};
 
-use crate::state::{run_blocking, AppState, WorkspaceState};
+use crate::state::{ensure_main_window, run_blocking, AppState, WorkspaceState};
 
 const DEFAULT_SEARCH_LIMIT: usize = 50;
 const MAX_SEARCH_LIMIT: usize = 500;
@@ -41,12 +41,14 @@ pub fn resolve_wikilink_impl(
 
 #[tauri::command]
 pub async fn search_notes(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     query: String,
     tag: Option<String>,
     status: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<SearchHit>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || {
         search_notes_impl(&ws, &query, tag.as_deref(), status.as_deref(), limit)
@@ -56,18 +58,22 @@ pub async fn search_notes(
 
 #[tauri::command]
 pub async fn get_backlinks(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     page_id: String,
 ) -> Result<Vec<BacklinkItem>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || get_backlinks_impl(&ws, &page_id)).await
 }
 
 #[tauri::command]
 pub async fn resolve_wikilink(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     target_raw: String,
 ) -> Result<Option<ResolvedWikilink>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || resolve_wikilink_impl(&ws, &target_raw)).await
 }

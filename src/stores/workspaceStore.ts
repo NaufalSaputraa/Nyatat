@@ -116,6 +116,19 @@ function resolveSystemTheme(): "light" | "dark" {
   return "light";
 }
 
+const THEME_STORAGE_KEY = "nyatat:theme";
+const LANG_STORAGE_KEY = "nyatat:lang";
+
+function persistPreference(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+}
+
 export function applyThemeToDocument(theme: ThemeMode): void {
   if (typeof document === "undefined") {
     return;
@@ -313,6 +326,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         const theme: ThemeMode =
           themeRaw === "dark" || themeRaw === "system" ? themeRaw : "light";
         applyThemeToDocument(theme);
+        persistPreference(THEME_STORAGE_KEY, theme);
+        persistPreference(LANG_STORAGE_KEY, lang);
         set({
           language: lang,
           theme,
@@ -350,6 +365,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
             ? wsCfg.theme
             : "light";
         applyThemeToDocument(theme);
+        persistPreference(THEME_STORAGE_KEY, theme);
 
         const tree = await getWorkspaceTree();
         if (activeOpenSeq !== myOpenSeq) {
@@ -692,6 +708,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
 
     setTheme: async (theme) => {
       applyThemeToDocument(theme);
+      persistPreference(THEME_STORAGE_KEY, theme);
       set({ theme });
       if (get().workspaceInfo) {
         await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
@@ -708,6 +725,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     setLanguage: (lang) => {
+      persistPreference(LANG_STORAGE_KEY, lang);
       set({ language: lang });
     },
 

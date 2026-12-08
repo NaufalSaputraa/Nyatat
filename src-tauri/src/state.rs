@@ -98,6 +98,33 @@ pub const PERIODIC_SNAPSHOT_INTERVAL_SECS: i64 = 300;
 /// Time-to-live for hash-aware self-write suppression entries in `WorkspaceState::self_writes`.
 pub const SELF_WRITE_TTL: Duration = Duration::from_secs(2);
 
+/// Tauri window label for the primary Nyatat application window.
+pub const MAIN_WINDOW_LABEL: &str = "main";
+
+/// Tauri window label for the least-privilege Quick Capture window.
+pub const QUICK_CAPTURE_WINDOW_LABEL: &str = "quick-capture";
+
+/// Enforces runtime per-window IPC access control by verifying the invoking window label.
+pub fn ensure_allowed_window_label(label: &str, allowed: &[&str]) -> Result<(), AppError> {
+    if allowed.contains(&label) {
+        Ok(())
+    } else {
+        Err(AppError::IoError(format!(
+            "Command not permitted from window '{label}'"
+        )))
+    }
+}
+
+/// Restricts an IPC command so only the `"main"` window may invoke it.
+pub fn ensure_main_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
+    ensure_allowed_window_label(window.label(), &[MAIN_WINDOW_LABEL])
+}
+
+/// Permits an IPC command from `"main"` or `"quick-capture"` (per Spec 3.2 #10 allowlist).
+pub fn ensure_quick_capture_or_main_window(window: &tauri::WebviewWindow) -> Result<(), AppError> {
+    ensure_allowed_window_label(window.label(), &[MAIN_WINDOW_LABEL, QUICK_CAPTURE_WINDOW_LABEL])
+}
+
 /// Recorded self-initiated filesystem mutation used by the watcher to classify `"self"` vs `"external"`.
 #[derive(Debug, Clone)]
 pub struct SelfWriteEntry {

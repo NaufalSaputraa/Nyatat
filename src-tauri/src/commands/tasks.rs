@@ -13,7 +13,8 @@ use crate::commands::notes::{
 };
 use crate::commands::workspace::open_daily_note_impl;
 use crate::state::{
-    ensure_note_rel_path, run_blocking, write_and_index_note, AppState, WorkspaceState,
+    ensure_main_window, ensure_note_rel_path, ensure_quick_capture_or_main_window, run_blocking,
+    write_and_index_note, AppState, WorkspaceState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,45 +340,57 @@ pub fn convert_to_task_impl(
 
 #[tauri::command]
 pub async fn list_folder_items(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     folder_rel_path: String,
 ) -> Result<Vec<TaskItem>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || list_folder_items_impl(&ws, &folder_rel_path)).await
 }
 
 #[tauri::command]
 pub async fn list_all_tasks(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<TaskItem>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || list_all_tasks_impl(&ws)).await
 }
 
 #[tauri::command]
 pub async fn toggle_inline_task(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
     line_index: usize,
     expected_hash: String,
 ) -> Result<ToggleTaskResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || toggle_inline_task_impl(&ws, &rel_path, line_index, &expected_hash)).await
 }
 
 #[tauri::command]
 pub async fn update_note_properties(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
     patch: serde_json::Map<String, serde_json::Value>,
     expected_hash: String,
 ) -> Result<SaveNoteResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || update_note_properties_impl(&ws, &rel_path, &patch, &expected_hash)).await
 }
 
 #[tauri::command]
-pub async fn parse_smart_input(text: String) -> Result<SmartInputPreview, AppError> {
+pub async fn parse_smart_input(
+    window: tauri::WebviewWindow,
+    text: String,
+) -> Result<SmartInputPreview, AppError> {
+    ensure_quick_capture_or_main_window(&window)?;
     Ok(nyatat_core::smart_input::parse_smart_input(
         &text,
         Local::now(),
@@ -386,20 +399,24 @@ pub async fn parse_smart_input(text: String) -> Result<SmartInputPreview, AppErr
 
 #[tauri::command]
 pub async fn smart_capture(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     items: Vec<SmartInputPreview>,
 ) -> Result<SmartCaptureResult, AppError> {
+    ensure_quick_capture_or_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || smart_capture_impl(&ws, &items)).await
 }
 
 #[tauri::command]
 pub async fn convert_to_task(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     source_rel_path: String,
     line_index: usize,
     expected_hash: String,
 ) -> Result<ConvertToTaskResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || convert_to_task_impl(&ws, &source_rel_path, line_index, &expected_hash))
         .await

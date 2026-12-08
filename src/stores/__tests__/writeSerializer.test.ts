@@ -319,6 +319,56 @@ describe("editorStore per-note write serializer", () => {
       bodyMarkdown: "Normal manual edit",
     });
   });
+
+  it("keeps baseHash unchanged when resolveConflictKeepMine fails with IO_ERROR", async () => {
+    const relPath = "Notes/KeepMineFail.md";
+    useEditorStore.getState().setActiveDocument(makeNoteDoc(relPath, "H1", "Original"));
+    useEditorStore.getState().scheduleSaveNote(relPath, { bodyMarkdown: "Local edit" });
+
+    // Trigger conflict so diskHash = "H2" while session.baseHash remains "H1"
+    vi.mocked(tauri.readNote).mockResolvedValueOnce(
+      makeNoteDoc(relPath, "H2", "External disk edit")
+    );
+    await useEditorStore.getState().handleExternalFileChanged(relPath, "H2");
+
+    expect(useEditorStore.getState().documentsByPath[relPath]?.baseHash).toBe("H1");
+    expect(useEditorStore.getState().documentsByPath[relPath]?.conflict?.diskHash).toBe("H2");
+
+    const ioError = { code: "IO_ERROR", message: "Disk write failed" };
+    vi.mocked(tauri.saveNote)
+      .mockRejectedValueOnce(ioError)
+      .mockResolvedValueOnce({
+        contentHash: "H3",
+        updatedAt: "2026-12-08T01:00:00Z",
+        id: "note-1",
+      });
+
+    await expect(
+      useEditorStore.getState().resolveConflictKeepMine(relPath)
+    ).rejects.toEqual(ioError);
+
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(1, relPath, "H2", {
+      bodyMarkdown: "Local edit",
+      snapshotReason: "pre_conflict",
+    });
+
+    const afterFail = useEditorStore.getState().documentsByPath[relPath];
+    expect(afterFail?.baseHash).toBe("H1");
+    expect(afterFail?.isDirty).toBe(true);
+    expect(afterFail?.conflict?.diskHash).toBe("H2");
+
+    // Retrying Keep Mine succeeds using H2 and only then advances baseHash to H3
+    await useEditorStore.getState().resolveConflictKeepMine(relPath);
+    expect(tauri.saveNote).toHaveBeenNthCalledWith(2, relPath, "H2", {
+      bodyMarkdown: "Local edit",
+      snapshotReason: "pre_conflict",
+    });
+
+    const afterSuccess = useEditorStore.getState().documentsByPath[relPath];
+    expect(afterSuccess?.baseHash).toBe("H3");
+    expect(afterSuccess?.isDirty).toBe(false);
+    expect(afterSuccess?.conflict).toBeNull();
+  });
 });
 
 describe("taskStore sequential inline task queue", () => {

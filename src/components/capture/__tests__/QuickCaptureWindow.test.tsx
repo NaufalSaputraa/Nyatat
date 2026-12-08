@@ -38,26 +38,17 @@ vi.mock("../../../lib/tauri", async () => {
 describe("Task 4: QuickCaptureWindow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    localStorage.setItem("nyatat:theme", "dark");
+    localStorage.setItem("nyatat:lang", "en");
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
     useTaskStore.getState().reset();
     useWorkspaceStore.getState().reset();
     useWorkspaceStore.setState({ language: "en" });
-
-    vi.mocked(tauri.getAppConfig).mockResolvedValue({
-      lastWorkspace: null,
-      minimizeToTray: true,
-      language: "en",
-      workspaceConfig: {
-        theme: "dark",
-        pinnedPaths: [],
-        lastOpenedPath: null,
-        folderViews: {},
-        minimizeToTray: true,
-      },
-    });
   });
 
   afterEach(() => {
+    localStorage.clear();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     delete document.documentElement.dataset.theme;
   });
@@ -83,6 +74,7 @@ describe("Task 4: QuickCaptureWindow", () => {
     await waitFor(() =>
       expect(document.documentElement.dataset.theme).toBe("dark")
     );
+    expect(tauri.getAppConfig).not.toHaveBeenCalled();
 
     const input = screen.getByRole("textbox", { name: /smart input/i });
     fireEvent.change(input, {
@@ -105,6 +97,24 @@ describe("Task 4: QuickCaptureWindow", () => {
     );
     await waitFor(() => expect(mockHide).toHaveBeenCalledTimes(1));
     expect(mockClose).not.toHaveBeenCalled();
+    expect(tauri.getWorkspaceTree).toHaveBeenCalledTimes(1);
+    expect(tauri.getAppConfig).not.toHaveBeenCalled();
+    expect(tauri.listAllTasks).not.toHaveBeenCalled();
+  });
+
+  it("reads theme and language from localStorage without invoking restricted IPC commands", async () => {
+    localStorage.setItem("nyatat:theme", "light");
+    localStorage.setItem("nyatat:lang", "id");
+
+    render(<QuickCaptureApp />);
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe("light")
+    );
+    expect(useWorkspaceStore.getState().language).toBe("id");
+    expect(screen.getByRole("textbox", { name: /smart input/i })).toBeInTheDocument();
+    expect(tauri.getAppConfig).not.toHaveBeenCalled();
+    expect(tauri.listAllTasks).not.toHaveBeenCalled();
   });
 
   it("hides window on Escape, resets input on quick-capture-open, and falls back to close if hide rejects", async () => {

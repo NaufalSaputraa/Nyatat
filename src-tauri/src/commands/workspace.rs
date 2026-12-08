@@ -17,10 +17,10 @@ use tauri::Emitter;
 
 use crate::commands::notes::{read_note_impl, strip_md_suffix};
 use crate::state::{
-    canonical_workspace_root, file_meta_ms_size, flatten_tree_files, load_workspace_config,
-    now_utc_rfc3339, run_blocking, save_workspace_config_file, workspace_config_exists,
-    workspace_db_path, write_and_index_note, AppConfigResponse, AppState, WorkspaceConfig,
-    WorkspaceState,
+    canonical_workspace_root, ensure_main_window, ensure_quick_capture_or_main_window,
+    file_meta_ms_size, flatten_tree_files, load_workspace_config, now_utc_rfc3339, run_blocking,
+    save_workspace_config_file, workspace_config_exists, workspace_db_path, write_and_index_note,
+    AppConfigResponse, AppState, WorkspaceConfig, WorkspaceState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -918,10 +918,12 @@ pub fn export_diagnostics_bundle_impl(
 
 #[tauri::command]
 pub async fn open_workspace(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<WorkspaceInfo, AppError> {
+    ensure_main_window(&window)?;
     let (ws, generation, info) = open_workspace_impl(&state, Path::new(&path))?;
     let gen_counter = Arc::clone(&state.indexing_generation);
     let ws_bg = Arc::clone(&ws);
@@ -978,66 +980,82 @@ pub async fn open_workspace(
 
 #[tauri::command]
 pub async fn get_workspace_tree(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<FileTreeNode>, AppError> {
+    ensure_quick_capture_or_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || get_workspace_tree_impl(&ws)).await
 }
 
 #[tauri::command]
 pub async fn rebuild_index(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<RebuildIndexResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || rebuild_index_impl(&ws)).await
 }
 
 #[tauri::command]
 pub async fn open_daily_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     date: Option<String>,
 ) -> Result<NoteDocument, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || open_daily_note_impl(&ws, date.as_deref())).await
 }
 
 #[tauri::command]
 pub async fn migrate_incomplete_tasks(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     from_date: String,
     to_date: String,
 ) -> Result<MigrateTasksResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || migrate_incomplete_tasks_impl(&ws, &from_date, &to_date)).await
 }
 
 #[tauri::command]
 pub async fn get_app_config(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<AppConfigResponse, AppError> {
+    ensure_main_window(&window)?;
     Ok(get_app_config_impl(&state))
 }
 
 #[tauri::command]
 pub async fn save_workspace_config(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     config: WorkspaceConfig,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     save_workspace_config_impl(&state, config)
 }
 
 #[tauri::command]
 pub async fn list_templates(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<TemplateInfo>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || list_templates_impl(&ws)).await
 }
 
 #[tauri::command]
 pub async fn get_health_diagnostics(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
 ) -> Result<HealthDiagnostics, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     let cache_root = state.app_cache_root.clone();
     let config_root = state.app_config_root.clone();
@@ -1046,9 +1064,11 @@ pub async fn get_health_diagnostics(
 
 #[tauri::command]
 pub async fn export_diagnostics_bundle(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     dest_path: String,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     let cache_root = state.app_cache_root.clone();
     let config_root = state.app_config_root.clone();

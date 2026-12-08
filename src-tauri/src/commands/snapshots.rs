@@ -11,7 +11,8 @@ use tauri::Emitter;
 use crate::commands::notes::read_note_impl;
 use crate::commands::workspace::get_workspace_tree_impl;
 use crate::state::{
-    ensure_note_rel_path, run_blocking, write_and_index_note, AppState, WorkspaceState,
+    ensure_main_window, ensure_note_rel_path, run_blocking, write_and_index_note, AppState,
+    WorkspaceState,
 };
 
 pub fn list_snapshots_impl(
@@ -83,41 +84,49 @@ pub fn import_notion_zip_impl(
 
 #[tauri::command]
 pub async fn list_snapshots(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
 ) -> Result<Vec<SnapshotEntry>, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || list_snapshots_impl(&ws, &rel_path)).await
 }
 
 #[tauri::command]
 pub async fn diff_snapshot(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
     snapshot_id: String,
 ) -> Result<SnapshotDiff, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || diff_snapshot_impl(&ws, &rel_path, &snapshot_id)).await
 }
 
 #[tauri::command]
 pub async fn restore_snapshot(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
     snapshot_id: String,
     expected_hash: String,
 ) -> Result<NoteDocument, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || restore_snapshot_impl(&ws, &rel_path, &snapshot_id, &expected_hash)).await
 }
 
 #[tauri::command]
 pub async fn import_notion_zip(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     zip_path: String,
     target_folder: String,
 ) -> Result<ImportSummary, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     let ws_import = Arc::clone(&ws);
     let summary = run_blocking(move || {

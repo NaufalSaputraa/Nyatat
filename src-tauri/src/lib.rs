@@ -19,7 +19,28 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::{fmt, EnvFilter};
 
 use crate::commands::notes::MAX_ASSET_BYTES;
-use crate::state::{AppState, WorkspaceState};
+use crate::state::{AppState, WorkspaceState, MAIN_WINDOW_LABEL};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainCloseAction {
+    HideToTray,
+    DestroyAppWindows,
+}
+
+/// Decides whether closing the `"main"` window hides to the system tray or destroys app windows to exit.
+pub fn decide_main_close_action(minimize_to_tray: bool) -> MainCloseAction {
+    if minimize_to_tray {
+        MainCloseAction::HideToTray
+    } else {
+        MainCloseAction::DestroyAppWindows
+    }
+}
+
+fn destroy_quick_capture_window(app: &AppHandle) {
+    if let Some(qc) = app.get_webview_window(quick_capture::QUICK_CAPTURE_WINDOW_LABEL) {
+        let _ = qc.destroy();
+    }
+}
 
 /// Formats the platform-aware URL for an asset stored under `<workspace>/assets/<filename>`.
 pub fn format_asset_url(filename: &str) -> String {
@@ -263,17 +284,28 @@ pub fn run() {
                 }
                 return;
             }
-            if window.label() == "main" {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    let minimize = window
-                        .app_handle()
-                        .state::<AppState>()
-                        .minimize_to_tray
-                        .load(Ordering::Relaxed);
-                    if minimize {
-                        api.prevent_close();
-                        let _ = window.hide();
+            if window.label() == MAIN_WINDOW_LABEL {
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        let minimize = window
+                            .app_handle()
+                            .state::<AppState>()
+                            .minimize_to_tray
+                            .load(Ordering::Relaxed);
+                        match decide_main_close_action(minimize) {
+                            MainCloseAction::HideToTray => {
+                                api.prevent_close();
+                                let _ = window.hide();
+                            }
+                            MainCloseAction::DestroyAppWindows => {
+                                destroy_quick_capture_window(window.app_handle());
+                            }
+                        }
                     }
+                    WindowEvent::Destroyed => {
+                        destroy_quick_capture_window(window.app_handle());
+                    }
+                    _ => {}
                 }
             }
         })
@@ -413,5 +445,14 @@ mod tests {
         let encoded_traversal =
             serve_asset_request(Some(Arc::clone(&vault.ws)), "/..%2FSecret.md");
         assert_ne!(encoded_traversal.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn test_decide_main_close_action_handles_tray_and_exit() {
+        assert_eq!(decide_main_close_action(true), MainCloseAction::HideToTray);
+        assert_eq!(
+            decide_main_close_action(false),
+            MainCloseAction::DestroyAppWindows
+        );
     }
 }

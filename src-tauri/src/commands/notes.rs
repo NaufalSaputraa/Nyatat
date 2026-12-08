@@ -19,8 +19,8 @@ use sha2::{Digest, Sha256};
 use tauri::ipc::InvokeBody;
 
 use crate::state::{
-    build_note_document, ensure_note_rel_path, flatten_tree_files, index_note_content,
-    run_blocking, write_and_index_note, AppState, WorkspaceState,
+    build_note_document, ensure_main_window, ensure_note_rel_path, flatten_tree_files,
+    index_note_content, run_blocking, write_and_index_note, AppState, WorkspaceState,
 };
 
 pub const MAX_ASSET_BYTES: usize = 52_428_800;
@@ -833,15 +833,19 @@ pub fn save_asset_impl(
 
 #[tauri::command]
 pub async fn read_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
 ) -> Result<NoteDocument, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || read_note_impl(&ws, &rel_path)).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn save_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
     expected_hash: String,
@@ -850,6 +854,7 @@ pub async fn save_note(
     properties: Option<serde_json::Map<String, serde_json::Value>>,
     snapshot_reason: Option<SnapshotReason>,
 ) -> Result<SaveNoteResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || {
         save_note_impl(
@@ -867,11 +872,13 @@ pub async fn save_note(
 
 #[tauri::command]
 pub async fn create_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     folder_rel_path: String,
     title: String,
     template_rel_path: Option<String>,
 ) -> Result<NoteDocument, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || {
         create_note_impl(&ws, &folder_rel_path, &title, template_rel_path.as_deref())
@@ -881,47 +888,57 @@ pub async fn create_note(
 
 #[tauri::command]
 pub async fn rename_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     old_rel_path: String,
     new_rel_path: String,
 ) -> Result<RenameResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || rename_note_impl(&ws, &old_rel_path, &new_rel_path)).await
 }
 
 #[tauri::command]
 pub async fn rename_folder(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     old_rel_path: String,
     new_rel_path: String,
 ) -> Result<RenameResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || rename_folder_impl(&ws, &old_rel_path, &new_rel_path)).await
 }
 
 #[tauri::command]
 pub async fn delete_note(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || delete_note_impl(&ws, &rel_path)).await
 }
 
 #[tauri::command]
 pub async fn delete_folder(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     rel_path: String,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || delete_folder_impl(&ws, &rel_path)).await
 }
 
 #[tauri::command]
 pub async fn save_asset(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<SaveAssetResult, AppError> {
+    ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     let ext = request
         .headers()

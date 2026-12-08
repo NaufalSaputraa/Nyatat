@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::commands::workspace::get_workspace_tree_impl;
-use crate::state::{file_meta_ms_size, flatten_tree_files, WorkspaceState};
+use crate::state::{canonical_workspace_root, file_meta_ms_size, flatten_tree_files, WorkspaceState};
 
 /// Debounce window for filesystem watcher events (300 ms).
 pub const WATCHER_DEBOUNCE_MS: u64 = 300;
@@ -134,6 +134,7 @@ fn has_md_extension(rel_path: &str) -> bool {
 fn handle_md_file_event(
     ws: &WorkspaceState,
     known_files: &mut HashSet<String>,
+    processed_md: &mut HashSet<String>,
     rel_path: &str,
     tree_dirty: &mut bool,
     emit_changed: &mut impl FnMut(FileChangedEvent),
@@ -148,25 +149,67 @@ fn handle_md_file_event(
             if !safe_abs.is_file() {
                 return;
             }
+            let canon_root =
+                canonical_workspace_root(&ws.root).unwrap_or_else(|_| ws.root.clone());
+            let canonical_rel =
+                abs_to_rel_path(&canon_root, &safe_abs).unwrap_or_else(|| rel_path.to_string());
+
+            if canonical_rel != rel_path {
+                let was_known_old = known_files.remove(rel_path);
+                if was_known_old {
+                    *tree_dirty = true;
+                }
+                let had_stale_db_row = ws
+                    .db
+                    .get_indexed_mtimes()
+                    .map(|m| m.contains_key(rel_path))
+                    .unwrap_or(false);
+                if had_stale_db_row {
+                    if let Err(err) = ws.db.delete_page_by_rel_path(rel_path) {
+                        tracing::warn!(
+                            rel_path = %rel_path,
+                            error = %err,
+                            "Watcher failed to remove stale casing row from index"
+                        );
+                    }
+                    *tree_dirty = true;
+                }
+                if (was_known_old || had_stale_db_row) && !ws.is_self_delete(rel_path) {
+                    emit_deleted(FileDeletedEvent {
+                        rel_path: rel_path.to_string(),
+                    });
+                    *tree_dirty = true;
+                }
+                if is_reserved_or_hidden_rel(&canonical_rel)
+                    || is_ignored_path(&ws.root, &canonical_rel).unwrap_or(true)
+                {
+                    return;
+                }
+            }
+
+            if !processed_md.insert(canonical_rel.clone()) {
+                return;
+            }
+
             let raw = match read_note_raw(&safe_abs) {
                 Ok(content) => content,
                 Err(err) => {
-                    tracing::warn!(rel_path = %rel_path, error = %err, "Watcher skipping unreadable note");
+                    tracing::warn!(rel_path = %canonical_rel, error = %err, "Watcher skipping unreadable note");
                     return;
                 }
             };
             let disk_hash = sha256_hex(&raw);
-            let source = ws.classify_file_change(rel_path, &disk_hash);
-            if known_files.insert(rel_path.to_string()) {
+            let source = ws.classify_file_change(&canonical_rel, &disk_hash);
+            if known_files.insert(canonical_rel.clone()) {
                 *tree_dirty = true;
             }
 
             if source == "external" {
                 match file_meta_ms_size(&safe_abs) {
                     Ok((mtime_ms, file_size)) => {
-                        let parsed = parse_note_content(rel_path, &raw);
+                        let parsed = parse_note_content(&canonical_rel, &raw);
                         if let Err(err) = ws.db.upsert_page(
-                            rel_path,
+                            &canonical_rel,
                             mtime_ms,
                             file_size,
                             &disk_hash,
@@ -174,7 +217,7 @@ fn handle_md_file_event(
                             false,
                         ) {
                             tracing::warn!(
-                                rel_path = %rel_path,
+                                rel_path = %canonical_rel,
                                 error = %err,
                                 "Watcher failed to upsert externally changed note"
                             );
@@ -182,7 +225,7 @@ fn handle_md_file_event(
                     }
                     Err(err) => {
                         tracing::warn!(
-                            rel_path = %rel_path,
+                            rel_path = %canonical_rel,
                             error = %err,
                             "Watcher failed to read file metadata"
                         );
@@ -191,12 +234,13 @@ fn handle_md_file_event(
             }
 
             emit_changed(FileChangedEvent {
-                rel_path: rel_path.to_string(),
+                rel_path: canonical_rel,
                 new_hash: disk_hash,
                 source: source.to_string(),
             });
         }
         Err(AppError::NotFound(_)) => {
+            processed_md.insert(rel_path.to_string());
             if known_files.remove(rel_path) {
                 *tree_dirty = true;
             }
@@ -337,10 +381,10 @@ pub fn process_debounced_batch(
             let mut processed_md = HashSet::new();
 
             for rel_path in md_paths {
-                processed_md.insert(rel_path.clone());
                 handle_md_file_event(
                     ws,
                     known_files,
+                    &mut processed_md,
                     &rel_path,
                     &mut tree_dirty,
                     &mut emit_changed,
@@ -349,24 +393,64 @@ pub fn process_debounced_batch(
             }
 
             if !non_md_paths.is_empty() {
-                let indexed_keys: Option<Vec<String>> = None;
-                let mut cached_indexed = indexed_keys;
+                let mut cached_indexed: Option<Vec<String>> = None;
+                let canon_root =
+                    canonical_workspace_root(&ws.root).unwrap_or_else(|_| ws.root.clone());
 
                 for dir_rel in non_md_paths {
                     match resolve_safe_path(&ws.root, &dir_rel, true) {
                         Ok(safe_abs) if safe_abs.is_dir() => {
+                            let canon_dir = abs_to_rel_path(&canon_root, &safe_abs)
+                                .unwrap_or_else(|| dir_rel.clone());
+                            if canon_dir != dir_rel {
+                                let old_prefix = format!("{dir_rel}/");
+                                if cached_indexed.is_none() {
+                                    cached_indexed = Some(
+                                        ws.db
+                                            .get_indexed_mtimes()
+                                            .unwrap_or_default()
+                                            .into_keys()
+                                            .collect(),
+                                    );
+                                }
+                                let mut stale_children = BTreeSet::new();
+                                for p in known_files.iter() {
+                                    if p.starts_with(&old_prefix) {
+                                        stale_children.insert(p.clone());
+                                    }
+                                }
+                                if let Some(ref indexed) = cached_indexed {
+                                    for p in indexed {
+                                        if p.starts_with(&old_prefix) {
+                                            stale_children.insert(p.clone());
+                                        }
+                                    }
+                                }
+                                for child in stale_children {
+                                    handle_md_file_event(
+                                        ws,
+                                        known_files,
+                                        &mut processed_md,
+                                        &child,
+                                        &mut tree_dirty,
+                                        &mut emit_changed,
+                                        &mut emit_deleted,
+                                    );
+                                }
+                            }
                             if let Ok(tree) = scan_workspace_tree(&ws.root) {
                                 let mut files = Vec::new();
                                 flatten_tree_files(&tree, &mut files);
-                                let prefix = format!("{dir_rel}/");
+                                let prefix = format!("{canon_dir}/");
                                 for child in files {
                                     if child.starts_with(&prefix)
                                         && !known_files.contains(&child)
-                                        && processed_md.insert(child.clone())
+                                        && !processed_md.contains(&child)
                                     {
                                         handle_md_file_event(
                                             ws,
                                             known_files,
+                                            &mut processed_md,
                                             &child,
                                             &mut tree_dirty,
                                             &mut emit_changed,
@@ -401,10 +485,11 @@ pub fn process_debounced_batch(
                                 }
                             }
                             for child in children {
-                                if processed_md.insert(child.clone()) {
+                                if !processed_md.contains(&child) {
                                     handle_md_file_event(
                                         ws,
                                         known_files,
+                                        &mut processed_md,
                                         &child,
                                         &mut tree_dirty,
                                         &mut emit_changed,
@@ -1043,5 +1128,135 @@ mod tests {
         );
         delete_folder_impl(&vault.ws, "DirB").unwrap();
         assert!(vault.ws.is_self_delete("DirB/Child.md"));
+    }
+
+    #[test]
+    fn test_windows_case_only_rename_event_with_old_casing_uses_canonical_path() {
+        let vault = TempWatcherVault::new();
+        let old_rel = "Notes/alpha.md";
+        let new_rel = "Notes/Alpha.md";
+        let old_abs = vault.ws.root.join(old_rel);
+        let initial = "# alpha\nCase rename body\n";
+        let h1 = atomic_write_lf(&old_abs, initial).unwrap();
+        vault
+            .ws
+            .db
+            .upsert_page(
+                old_rel,
+                1000,
+                initial.len() as i64,
+                &h1,
+                &parse_note_content(old_rel, initial),
+                false,
+            )
+            .unwrap();
+
+        let mut known = seed_known_files(&vault.ws);
+        assert!(known.contains(old_rel));
+
+        // Perform a case-only rename via Nyatat's command helper.
+        let renamed = crate::commands::notes::rename_note_impl(&vault.ws, old_rel, new_rel).unwrap();
+        assert_eq!(renamed.new_rel_path, new_rel);
+
+        // On case-insensitive filesystems (e.g. Windows NTFS), resolving the old casing succeeds
+        // and points to the new canonical casing on disk.
+        let case_insensitive_fs = vault.ws.root.join(old_rel).exists();
+        if !case_insensitive_fs {
+            return;
+        }
+
+        let new_abs = vault.ws.root.join(new_rel);
+        let new_raw = nyatat_core::fs_ops::read_note_raw(&new_abs).unwrap();
+        let expected_hash = sha256_hex(&new_raw);
+
+        // Simulate notify emitting an event with the OLD casing path (`Notes/alpha.md`).
+        let mut changed = Vec::new();
+        let mut deleted = Vec::new();
+        let mut trees = Vec::new();
+        process_debounced_batch(
+            &vault.ws,
+            &mut known,
+            DebouncedEventBatch::Events(vec![DebouncedEvent::new(
+                vault.ws.root.join(old_rel),
+                DebouncedEventKind::Any,
+            )]),
+            |e| changed.push(e),
+            |e| deleted.push(e),
+            |t| trees.push(t),
+        );
+
+        assert_eq!(
+            changed,
+            vec![FileChangedEvent {
+                rel_path: new_rel.to_string(),
+                new_hash: expected_hash.clone(),
+                source: "self".to_string(),
+            }]
+        );
+        assert!(deleted.is_empty());
+        assert!(known.contains(new_rel));
+        assert!(!known.contains(old_rel));
+
+        let indexed = vault.ws.db.get_indexed_mtimes().unwrap();
+        assert_eq!(indexed.len(), 1, "must not duplicate pages row: {indexed:?}");
+        assert!(indexed.contains_key(new_rel));
+        assert!(!indexed.contains_key(old_rel));
+
+        // Also verify an external case-only rename + old-casing event cleans stale DB row without duplication.
+        let ext_old_rel = "Notes/beta.md";
+        let ext_new_rel = "Notes/Beta.md";
+        let ext_old_abs = vault.ws.root.join(ext_old_rel);
+        let ext_new_abs = vault.ws.root.join(ext_new_rel);
+        let ext_raw = "# beta\nExternal case rename\n";
+        let ext_h = atomic_write_lf(&ext_old_abs, ext_raw).unwrap();
+        vault
+            .ws
+            .db
+            .upsert_page(
+                ext_old_rel,
+                1000,
+                ext_raw.len() as i64,
+                &ext_h,
+                &parse_note_content(ext_old_rel, ext_raw),
+                false,
+            )
+            .unwrap();
+        known.insert(ext_old_rel.to_string());
+
+        std::fs::rename(&ext_old_abs, &ext_new_abs).unwrap();
+
+        changed.clear();
+        deleted.clear();
+        process_debounced_batch(
+            &vault.ws,
+            &mut known,
+            DebouncedEventBatch::Events(vec![
+                DebouncedEvent::new(vault.ws.root.join(ext_old_rel), DebouncedEventKind::Any),
+                DebouncedEvent::new(ext_new_abs, DebouncedEventKind::Any),
+            ]),
+            |e| changed.push(e),
+            |e| deleted.push(e),
+            |_| {},
+        );
+
+        assert_eq!(
+            changed,
+            vec![FileChangedEvent {
+                rel_path: ext_new_rel.to_string(),
+                new_hash: ext_h,
+                source: "external".to_string(),
+            }]
+        );
+        assert_eq!(
+            deleted,
+            vec![FileDeletedEvent {
+                rel_path: ext_old_rel.to_string(),
+            }]
+        );
+        let indexed_after = vault.ws.db.get_indexed_mtimes().unwrap();
+        assert_eq!(indexed_after.len(), 2, "must contain only Alpha.md and Beta.md: {indexed_after:?}");
+        assert!(indexed_after.contains_key(new_rel));
+        assert!(indexed_after.contains_key(ext_new_rel));
+        assert!(!indexed_after.contains_key(ext_old_rel));
     }
 }

@@ -3,17 +3,26 @@ import { createRoot } from "react-dom/client";
 import "./styles/globals.css";
 import { SmartInputModal } from "./components/capture/SmartInputModal";
 import { ErrorBoundary } from "./components/layout/ErrorBoundary";
-import { getAppConfig, onQuickCaptureOpen } from "./lib/tauri";
+import { onQuickCaptureOpen } from "./lib/tauri";
 import {
   applyThemeToDocument,
   useWorkspaceStore,
+  type LanguageCode,
   type ThemeMode,
 } from "./stores/workspaceStore";
 
-const THEME_STORAGE_KEY = "nyatat-theme";
+const THEME_STORAGE_KEY = "nyatat:theme";
+const LANG_STORAGE_KEY = "nyatat:lang";
 
 function normalizeTheme(raw: unknown): ThemeMode | null {
   if (raw === "light" || raw === "dark" || raw === "system") {
+    return raw;
+  }
+  return null;
+}
+
+function normalizeLanguage(raw: unknown): LanguageCode | null {
+  if (raw === "id" || raw === "en") {
     return raw;
   }
   return null;
@@ -27,6 +36,31 @@ function readStoredTheme(): ThemeMode | null {
     return normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     return null;
+  }
+}
+
+function readStoredLanguage(): LanguageCode | null {
+  try {
+    if (typeof localStorage === "undefined") {
+      return null;
+    }
+    return normalizeLanguage(localStorage.getItem(LANG_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function syncPreferencesFromStorage(): void {
+  const storedTheme = readStoredTheme();
+  const storedLanguage = readStoredLanguage();
+  if (storedTheme) {
+    applyThemeToDocument(storedTheme);
+  }
+  if (storedTheme || storedLanguage) {
+    useWorkspaceStore.setState((prev) => ({
+      theme: storedTheme ?? prev.theme,
+      language: storedLanguage ?? prev.language,
+    }));
   }
 }
 
@@ -50,37 +84,18 @@ export function QuickCaptureApp() {
   const [openSeq, setOpenSeq] = useState(0);
 
   useEffect(() => {
-    const storedTheme = readStoredTheme();
-    if (storedTheme) {
-      applyThemeToDocument(storedTheme);
-      useWorkspaceStore.setState({ theme: storedTheme });
-    }
-
-    let cancelled = false;
-
-    void getAppConfig()
-      .then((cfg) => {
-        if (cancelled || !cfg) return;
-        const lang = cfg.language === "id" || cfg.language === "en" ? cfg.language : null;
-        const theme = normalizeTheme(cfg.workspaceConfig?.theme);
-        if (theme) {
-          applyThemeToDocument(theme);
-          try {
-            localStorage.setItem(THEME_STORAGE_KEY, theme);
-          } catch {
-            // Ignore storage errors in restricted environments
-          }
-        }
-        useWorkspaceStore.setState((prev) => ({
-          language: lang ?? prev.language,
-          theme: theme ?? prev.theme,
-        }));
-      })
-      .catch(() => undefined);
-
-    return () => {
-      cancelled = true;
+    syncPreferencesFromStorage();
+    const handleStorage = (event: StorageEvent) => {
+      if (
+        event.key === null ||
+        event.key === THEME_STORAGE_KEY ||
+        event.key === LANG_STORAGE_KEY
+      ) {
+        syncPreferencesFromStorage();
+      }
     };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
   useEffect(() => {
@@ -89,6 +104,7 @@ export function QuickCaptureApp() {
 
     void onQuickCaptureOpen(() => {
       if (!disposed) {
+        syncPreferencesFromStorage();
         setOpenSeq((seq) => seq + 1);
       }
     }).then((fn) => {

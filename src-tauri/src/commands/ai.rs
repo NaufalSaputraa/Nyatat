@@ -17,8 +17,8 @@ use crate::ai::{
     AiStreamEvent, OsKeyringSecretStore, SecretStore,
 };
 use crate::state::{
-    flatten_tree_files, read_app_config_file, run_blocking, save_app_config_file, AppState,
-    WorkspaceState,
+    ensure_main_window, ensure_quick_capture_or_main_window, flatten_tree_files, read_app_config_file,
+    run_blocking, save_app_config_file, AppState, WorkspaceState,
 };
 
 const MAX_CONTEXT_CHARS_PER_NOTE: usize = 8_000;
@@ -511,7 +511,11 @@ pub async fn ai_parse_smart_input_impl(
 }
 
 #[tauri::command]
-pub async fn ai_get_config(state: tauri::State<'_, AppState>) -> Result<AiConfig, AppError> {
+pub async fn ai_get_config(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<AiConfig, AppError> {
+    ensure_main_window(&window)?;
     let ctx = ConfigContext::from_state(&state);
     run_blocking(move || {
         let store = OsKeyringSecretStore::new(&ctx.app_config_root);
@@ -522,6 +526,7 @@ pub async fn ai_get_config(state: tauri::State<'_, AppState>) -> Result<AiConfig
 
 #[tauri::command]
 pub async fn ai_save_config(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     provider: AiProvider,
     endpoint_url: String,
@@ -529,6 +534,7 @@ pub async fn ai_save_config(
     local_only_lock: bool,
     api_key: Option<String>,
 ) -> Result<AiConfig, AppError> {
+    ensure_main_window(&window)?;
     let ctx = ConfigContext::from_state(&state);
     run_blocking(move || {
         let store = OsKeyringSecretStore::new(&ctx.app_config_root);
@@ -547,12 +553,14 @@ pub async fn ai_save_config(
 
 #[tauri::command]
 pub async fn ai_stream_inline(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     prompt: String,
     selection: String,
     note_rel_path: Option<String>,
     channel: Channel<AiStreamEvent>,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     if prompt.trim().is_empty() {
         return Err(AppError::AiError("AI prompt cannot be empty".to_string()));
     }
@@ -582,12 +590,14 @@ pub async fn ai_stream_inline(
 
 #[tauri::command]
 pub async fn ai_ask_workspace(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     query: String,
     context_rel_paths: Vec<String>,
     use_workspace_rag: bool,
     channel: Channel<AiStreamEvent>,
 ) -> Result<(), AppError> {
+    ensure_main_window(&window)?;
     if query.trim().is_empty() {
         return Err(AppError::AiError("Ask AI query cannot be empty".to_string()));
     }
@@ -620,9 +630,11 @@ pub async fn ai_ask_workspace(
 
 #[tauri::command]
 pub async fn ai_parse_smart_input(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
     text: String,
 ) -> Result<Vec<SmartInputPreview>, AppError> {
+    ensure_quick_capture_or_main_window(&window)?;
     if text.trim().is_empty() {
         return Err(AppError::ParseError(
             "Smart input text cannot be empty".to_string(),

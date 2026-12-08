@@ -355,10 +355,13 @@ export function SmartInputModal({
     setError(null);
     try {
       const res = await smartCapture(itemsToCapture);
-      await Promise.allSettled([
+      const refreshTasks: Promise<unknown>[] = [
         useWorkspaceStore.getState().refreshTree(),
-        useTaskStore.getState().loadAllTasks(),
-      ]);
+      ];
+      if (!embedded) {
+        refreshTasks.push(useTaskStore.getState().loadAllTasks());
+      }
+      await Promise.allSettled(refreshTasks);
       onCaptured?.(res.createdPaths);
       onClose();
     } catch (err) {

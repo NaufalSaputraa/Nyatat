@@ -39,11 +39,13 @@ interface EditorState {
   scheduleSaveNote: (relPath: string, payload: SaveNoteOptions) => void;
   flushPendingSave: (
     relPath: string,
-    snapshotReason?: SnapshotReason | null
+    snapshotReason?: SnapshotReason | null,
+    expectedHashOverride?: string
   ) => Promise<SaveNoteResult | null>;
   saveNowWithReason: (
     relPath: string,
-    payload: SaveNoteOptions
+    payload: SaveNoteOptions,
+    expectedHashOverride?: string
   ) => Promise<SaveNoteResult | null>;
   flushAllPendingSaves: () => Promise<void>;
   updateProperties: (
@@ -311,7 +313,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     debounceTimers.set(relPath, timer);
   },
 
-  flushPendingSave: (relPath, snapshotReason) => {
+  flushPendingSave: (relPath, snapshotReason, expectedHashOverride) => {
     clearDebounceTimer(relPath);
     const pendingPayload = pendingPayloads.get(relPath);
     if (!pendingPayload) {
@@ -351,7 +353,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
 
       try {
-        const result = await saveNote(relPath, current.baseHash, payload);
+        const expectedHash = expectedHashOverride ?? current.baseHash;
+        const result = await saveNote(relPath, expectedHash, payload);
         const latestSeq = saveSeqMap.get(relPath) ?? 0;
         const hasNewerPending =
           pendingPayloads.has(relPath) || latestSeq > flushSeq;
@@ -425,7 +428,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
               isDirty: keepDirty,
               isSaving: false,
               error: keepDirty ? formatAppError(err) : s.error,
-              conflict: keepDirty ? conflict : s.conflict,
+              conflict: keepDirty ? (conflict ?? s.conflict) : s.conflict,
             },
           };
           return {
@@ -454,7 +457,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return savePromise;
   },
 
-  saveNowWithReason: (relPath, payload) => {
+  saveNowWithReason: (relPath, payload, expectedHashOverride) => {
     const existingSession = get().documentsByPath[relPath];
     if (!existingSession) {
       return Promise.resolve(null);
@@ -498,7 +501,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     });
 
-    return get().flushPendingSave(relPath, snapshotReason ?? undefined);
+    return get().flushPendingSave(
+      relPath,
+      snapshotReason ?? undefined,
+      expectedHashOverride
+    );
   },
 
   flushAllPendingSaves: async () => {
@@ -866,21 +873,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             snapshotReason: "pre_conflict",
           };
 
-    set((state) => {
-      const current = state.documentsByPath[relPath];
-      if (!current) return state;
-      return {
-        documentsByPath: {
-          ...state.documentsByPath,
-          [relPath]: {
-            ...current,
-            baseHash: diskHash,
-          },
-        },
-      };
-    });
-
-    return get().saveNowWithReason(relPath, payload);
+    return get().saveNowWithReason(relPath, payload, diskHash);
   },
 
   saveConflictCopy: async (relPath) => {

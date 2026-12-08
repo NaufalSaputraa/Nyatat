@@ -1,3 +1,46 @@
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&[
+                "open_workspace",
+                "get_workspace_tree",
+                "rebuild_index",
+                "open_daily_note",
+                "migrate_incomplete_tasks",
+                "get_app_config",
+                "save_workspace_config",
+                "list_templates",
+                "get_health_diagnostics",
+                "export_diagnostics_bundle",
+                "read_note",
+                "save_note",
+                "create_note",
+                "rename_note",
+                "rename_folder",
+                "delete_note",
+                "delete_folder",
+                "save_asset",
+                "list_folder_items",
+                "list_all_tasks",
+                "toggle_inline_task",
+                "update_note_properties",
+                "parse_smart_input",
+                "smart_capture",
+                "convert_to_task",
+                "search_notes",
+                "get_backlinks",
+                "resolve_wikilink",
+                "list_snapshots",
+                "diff_snapshot",
+                "restore_snapshot",
+                "import_notion_zip",
+                "ai_get_config",
+                "ai_save_config",
+                "ai_stream_inline",
+                "ai_ask_workspace",
+                "ai_parse_smart_input",
+            ]),
+        ),
+    )
+    .expect("error while running tauri build");
 }

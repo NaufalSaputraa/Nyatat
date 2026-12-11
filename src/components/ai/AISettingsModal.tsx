@@ -1,10 +1,22 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { CheckCircle2, KeyRound, ShieldAlert, Sparkles, X } from "lucide-react";
-import { en } from "../../i18n/en";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  KeyRound,
+  Loader2,
+  PlugZap,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { en, type Translations } from "../../i18n/en";
 import { id } from "../../i18n/id";
+import { aiTestConnection, formatAppError } from "../../lib/tauri";
 import { useAiStore } from "../../stores/aiStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { AiProvider } from "../../types/ipc";
+import { ToggleSwitch } from "../ui/ToggleSwitch";
 
 export interface AISettingsModalProps {
   isOpen: boolean;
@@ -35,6 +47,61 @@ export const AI_PROVIDER_PRESETS: Record<AiProvider, ProviderPreset> = {
   },
 };
 
+export const AI_MODEL_SUGGESTIONS: Record<AiProvider, string[]> = {
+  gemini: ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+  openai: ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1"],
+  ollama: ["llama3.2", "qwen2.5:7b", "gemma3:4b", "mistral", "deepseek-r1:8b"],
+};
+
+export function formatConnectionError(
+  rawMessage: string,
+  provider: AiProvider,
+  copy: Translations
+): { summary: string; details: string | null } {
+  const lower = rawMessage.toLowerCase();
+  if (lower.includes("network_blocked")) {
+    return {
+      summary: copy.aiSettings.errorNetworkBlocked,
+      details: rawMessage,
+    };
+  }
+  if (
+    lower.includes("401") ||
+    lower.includes("403") ||
+    lower.includes("unauthorized") ||
+    lower.includes("invalid api key") ||
+    lower.includes("api_key_invalid")
+  ) {
+    return {
+      summary: copy.aiSettings.errorAuthFailed,
+      details: rawMessage,
+    };
+  }
+  if (
+    provider === "ollama" &&
+    (lower.includes("error sending request") ||
+      lower.includes("connection refused") ||
+      lower.includes("connection failed") ||
+      lower.includes("tcp connect"))
+  ) {
+    return {
+      summary: copy.aiSettings.errorOllamaOffline,
+      details: rawMessage,
+    };
+  }
+  if (
+    lower.includes("error sending request") ||
+    lower.includes("connection failed") ||
+    lower.includes("timed out")
+  ) {
+    return {
+      summary: copy.aiSettings.errorConnectionFailed,
+      details: rawMessage,
+    };
+  }
+  return { summary: rawMessage, details: null };
+}
+
 export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
   const language = useWorkspaceStore((s) => s.language);
   const copy = language === "id" ? id : en;
@@ -57,6 +124,40 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
   const [localOnlyLock, setLocalOnlyLock] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    details?: string | null;
+  } | null>(null);
+  const [showErrorDetails, setShowErrorDetails] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        modelMenuRef.current &&
+        !modelMenuRef.current.contains(event.target as Node)
+      ) {
+        setModelMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setModelMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [modelMenuOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -64,6 +165,7 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
     clearError();
     setApiKey("");
     setSavedNotice(false);
+    setTestResult(null);
 
     void loadConfig().then((loaded) => {
       if (!active || !loaded) return;
@@ -114,7 +216,49 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
     setEndpointUrl(preset.endpointUrl);
     setModel(preset.model);
     setSavedNotice(false);
+    setTestResult(null);
     clearError();
+  };
+
+  const handleTestConnection = async () => {
+    if (isFormDisabled || testingConnection) return;
+    setTestingConnection(true);
+    setTestResult(null);
+    setShowErrorDetails(false);
+    clearError();
+    try {
+      const trimmedKey = apiKey.trim();
+      const res = await aiTestConnection({
+        provider,
+        endpointUrl: endpointUrl.trim(),
+        model: model.trim(),
+        localOnlyLock,
+        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+      });
+      if (res.ok) {
+        setTestResult({ ok: true, message: res.message, details: null });
+      } else {
+        const formatted = formatConnectionError(res.message, provider, copy);
+        setTestResult({
+          ok: false,
+          message: formatted.summary,
+          details: formatted.details,
+        });
+      }
+    } catch (err) {
+      const formatted = formatConnectionError(
+        formatAppError(err),
+        provider,
+        copy
+      );
+      setTestResult({
+        ok: false,
+        message: formatted.summary,
+        details: formatted.details,
+      });
+    } finally {
+      setTestingConnection(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -145,7 +289,7 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
+      className="nyatat-modal-backdrop nyatat-backdrop-blur fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -156,7 +300,7 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
-        className="w-full max-w-lg rounded-xl border shadow-2xl"
+        className="nyatat-modal-surface w-full max-w-lg rounded-xl border shadow-2xl"
         style={{
           borderColor: "var(--border-strong)",
           backgroundColor: "var(--bg-elevated)",
@@ -270,7 +414,7 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
             />
           </div>
 
-          <div className="space-y-1">
+          <div ref={modelMenuRef} className="relative space-y-1">
             <label
               htmlFor="ai-settings-model"
               className="block text-xs font-medium"
@@ -278,24 +422,88 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
             >
               {copy.aiSettings.modelLabel}
             </label>
-            <input
-              id="ai-settings-model"
-              type="text"
-              required
-              disabled={isFormDisabled}
-              value={model}
-              onChange={(e) => {
-                setModel(e.target.value);
-                setSavedNotice(false);
-              }}
-              placeholder={copy.aiSettings.modelPlaceholder}
-              className="w-full rounded-lg border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              style={{
-                borderColor: "var(--border-strong)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                id="ai-settings-model"
+                type="text"
+                required
+                disabled={isFormDisabled}
+                value={model}
+                onChange={(e) => {
+                  setModel(e.target.value);
+                  setSavedNotice(false);
+                }}
+                placeholder={copy.aiSettings.modelPlaceholder}
+                className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--bg-canvas)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <button
+                type="button"
+                disabled={isFormDisabled}
+                aria-label={copy.aiSettings.modelSuggestionsLabel}
+                aria-expanded={modelMenuOpen}
+                onClick={() => setModelMenuOpen((prev) => !prev)}
+                className="nyatat-btn inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={{
+                  borderColor: modelMenuOpen
+                    ? "var(--accent)"
+                    : "var(--border-strong)",
+                  backgroundColor: "var(--bg-canvas)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <ChevronDown
+                  className="nyatat-chevron h-3.5 w-3.5"
+                  style={{
+                    transform: modelMenuOpen ? "rotate(180deg)" : "rotate(0deg)",
+                  }}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+            {modelMenuOpen && (
+              <div
+                role="listbox"
+                aria-label={copy.aiSettings.modelSuggestionsLabel}
+                className="nyatat-popover-in absolute right-0 left-0 z-30 mt-1 rounded-xl border p-1 shadow-xl"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--bg-elevated)",
+                }}
+              >
+                <p
+                  className="px-2.5 py-1 text-[10px] font-semibold tracking-wider uppercase"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {copy.aiSettings.modelSuggestionsLabel}
+                </p>
+                {AI_MODEL_SUGGESTIONS[provider].map((presetModel) => (
+                  <button
+                    key={presetModel}
+                    type="button"
+                    role="option"
+                    aria-selected={model === presetModel}
+                    onClick={() => {
+                      setModel(presetModel);
+                      setSavedNotice(false);
+                      setModelMenuOpen(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor:
+                        model === presetModel ? "var(--bg-active)" : "transparent",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    <span>{presetModel}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="space-y-1">
@@ -343,18 +551,18 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
             }}
           >
             <div className="flex items-start gap-2.5">
-              <input
-                id="ai-settings-local-lock"
-                type="checkbox"
-                disabled={isFormDisabled}
-                checked={localOnlyLock}
-                aria-describedby="ai-settings-local-lock-hint"
-                onChange={(e) => {
-                  setLocalOnlyLock(e.target.checked);
-                  setSavedNotice(false);
-                }}
-                className="mt-0.5 h-4 w-4 rounded accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              />
+              <div className="mt-0.5">
+                <ToggleSwitch
+                  id="ai-settings-local-lock"
+                  disabled={isFormDisabled}
+                  checked={localOnlyLock}
+                  ariaDescribedBy="ai-settings-local-lock-hint"
+                  onChange={(nextChecked) => {
+                    setLocalOnlyLock(nextChecked);
+                    setSavedNotice(false);
+                  }}
+                />
+              </div>
               <div className="space-y-0.5">
                 <label
                   htmlFor="ai-settings-local-lock"
@@ -405,29 +613,103 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
             </p>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-1">
+          {testResult && (
+            <div
+              role={testResult.ok ? "status" : "alert"}
+              className="nyatat-popover-in rounded-md border px-3 py-2 text-xs"
+              style={{
+                borderColor: testResult.ok ? "var(--success)" : "var(--danger)",
+                color: testResult.ok ? "var(--success)" : "var(--danger)",
+              }}
+            >
+              <div className="flex items-start gap-1.5">
+                {testResult.ok ? (
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 break-words leading-snug">
+                  {testResult.message}
+                </span>
+              </div>
+              {testResult.details && (
+                <div className="mt-1.5 pl-5">
+                  <button
+                    type="button"
+                    onClick={() => setShowErrorDetails((prev) => !prev)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium underline-offset-2 hover:underline"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {showErrorDetails ? (
+                      <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    <span>{copy.aiSettings.technicalDetails}</span>
+                  </button>
+                  {showErrorDetails && (
+                    <p
+                      className="mt-1 rounded px-2 py-1 font-mono text-[10.5px] break-all"
+                      style={{
+                        backgroundColor: "var(--bg-canvas)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      {testResult.details}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 pt-1">
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+              disabled={isFormDisabled || testingConnection}
+              onClick={() => void handleTestConnection()}
+              className="nyatat-btn inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
               style={{
                 borderColor: "var(--border-strong)",
-                color: "var(--text-secondary)",
+                color: "var(--text-primary)",
               }}
             >
-              {copy.aiSettings.close}
+              {testingConnection ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <PlugZap className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {testingConnection
+                  ? copy.aiSettings.testingConnection
+                  : copy.aiSettings.testConnection}
+              </span>
             </button>
-            <button
-              type="submit"
-              disabled={isSavingConfig || isLoadingConfig}
-              className="rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-              style={{
-                backgroundColor: "var(--accent)",
-                color: "var(--accent-fg)",
-              }}
-            >
-              {isSavingConfig ? copy.aiSettings.saving : copy.aiSettings.save}
-            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="nyatat-btn rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {copy.aiSettings.close}
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingConfig || isLoadingConfig}
+                className="nyatat-btn rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                style={{
+                  backgroundColor: "var(--accent)",
+                  color: "var(--accent-fg)",
+                }}
+              >
+                {isSavingConfig ? copy.aiSettings.saving : copy.aiSettings.save}
+              </button>
+            </div>
           </div>
         </form>
       </div>

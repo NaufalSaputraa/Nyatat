@@ -167,6 +167,15 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
     render(<PageHeader relPath={doc.relPath} title={doc.title} icon={doc.icon} />);
 
     fireEvent.click(screen.getByRole("button", { name: /choose page icon/i }));
+    expect(screen.getByRole("dialog", { name: /choose page icon/i })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /choose page icon/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /choose page icon/i }));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog", { name: /choose page icon/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /choose page icon/i }));
     fireEvent.click(screen.getByRole("button", { name: "🚀" }));
 
     await waitFor(() =>
@@ -192,16 +201,16 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
     );
 
     expect(screen.getByText("To Do")).toBeInTheDocument();
-    expect(screen.getByText("high")).toBeInTheDocument();
+    expect(screen.getByText(/^high$/i)).toBeInTheDocument();
     expect(screen.getByText("#core")).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: /expand properties/i })
     );
 
-    fireEvent.change(screen.getByLabelText("Status"), {
-      target: { value: "In Progress" },
-    });
+    const statusTrigger = await screen.findByRole("combobox", { name: "Status" });
+    fireEvent.click(statusTrigger);
+    fireEvent.click(screen.getByRole("option", { name: "In Progress" }));
 
     await waitFor(() =>
       expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
@@ -375,16 +384,18 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
       screen.getByRole("button", { name: /expand properties/i })
     );
 
-    const reminderInput = screen.getByLabelText("Reminder") as HTMLInputElement;
-    expect(reminderInput.value).toBe(toLocalDatetimeInputValue(utcReminder));
+    const reminderBtn = await screen.findByRole("button", { name: "Reminder" });
+    const initialLocal = toLocalDatetimeInputValue(utcReminder);
+    expect(reminderBtn.textContent).toContain(initialLocal.slice(0, 10));
 
-    const nextLocal = "2026-12-08T10:30";
-    fireEvent.change(reminderInput, { target: { value: nextLocal } });
+    fireEvent.click(reminderBtn);
+    fireEvent.click(screen.getByRole("button", { name: "09:00" }));
 
+    const expectedLocal = `${initialLocal.slice(0, 10)}T09:00`;
     await waitFor(() =>
       expect(tauri.updateNoteProperties).toHaveBeenCalledWith(
         doc.relPath,
-        { reminder_at: fromLocalDatetimeInputValue(nextLocal) },
+        { reminder_at: fromLocalDatetimeInputValue(expectedLocal) },
         "H1"
       )
     );
@@ -871,6 +882,35 @@ describe("Editor components: PageHeader, PropertiesPanel, FindReplace, SlashMenu
       const pending =
         useEditorStore.getState().documentsByPath[doc.relPath]?.pendingBodyMarkdown ?? "";
       expect(pending).toContain("$$\nE = mc^2\n$$");
+    });
+  });
+
+  it("switches relPath without crashing on a destroyed editor instance", async () => {
+    const docA = makeDoc({
+      id: "note-a",
+      relPath: "Notes/A.md",
+      title: "Note A",
+      bodyMarkdown: "Alpha body content",
+      contentHash: "HA",
+    });
+    const docB = makeDoc({
+      id: "note-b",
+      relPath: "Notes/B.md",
+      title: "Note B",
+      bodyMarkdown: "Beta body content",
+      contentHash: "HB",
+    });
+    useEditorStore.getState().setActiveDocument(docA);
+    useEditorStore.getState().setActiveDocument(docB);
+
+    const { rerender, container } = render(<TiptapEditor relPath={docA.relPath} />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Alpha body content");
+    });
+
+    rerender(<TiptapEditor relPath={docB.relPath} />);
+    await waitFor(() => {
+      expect(container.textContent).toContain("Beta body content");
     });
   });
 });

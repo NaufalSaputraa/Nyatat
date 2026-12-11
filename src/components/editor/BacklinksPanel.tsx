@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Link2 } from "lucide-react";
+import { ChevronRight, Link2 } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { formatAppError, getBacklinks, isTauriRuntime } from "../../lib/tauri";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { BacklinkItem } from "../../types/ipc";
+import { Collapse } from "../ui/Collapse";
 
 interface BacklinksPanelProps {
   pageId: string;
@@ -90,15 +91,14 @@ export function BacklinksPanel({
         aria-label={
           expanded ? copy.editor.collapseBacklinks : copy.editor.expandBacklinks
         }
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
+        className="nyatat-btn flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium hover:bg-[var(--bg-hover)]"
         style={{ color: "var(--text-secondary)" }}
       >
         <span className="flex items-center gap-1.5">
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
+          <ChevronRight
+            className={`nyatat-chevron h-3.5 w-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`}
+            aria-hidden="true"
+          />
           <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span style={{ color: "var(--text-primary)" }}>
             {copy.editor.backlinksTitle}
@@ -116,7 +116,7 @@ export function BacklinksPanel({
         </span>
       </button>
 
-      {expanded && (
+      <Collapse open={expanded}>
         <div
           className="border-t px-3 py-2"
           style={{ borderColor: "var(--border-subtle)" }}
@@ -170,7 +170,7 @@ export function BacklinksPanel({
             </ul>
           )}
         </div>
-      )}
+      </Collapse>
     </section>
   );
 }

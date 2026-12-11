@@ -11,7 +11,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
-import { en } from "../../i18n/en";
+import { en, type Translations } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { isTaskStatusDone } from "../../lib/taskUtils";
 import { updateNoteProperties as ipcUpdateNoteProperties } from "../../lib/tauri";
@@ -22,9 +22,12 @@ import {
   DEFAULT_KANBAN_COLUMNS,
   PrioritySignalIcon,
   StatusRingIcon,
+  formatLocalizedPriority,
+  formatLocalizedStatus,
   getLocalIsoDate,
   getTaskItemKey,
   normalizeDateKey,
+  normalizeStatusKey,
 } from "./taskViewUtils";
 
 const NO_STATUS_COLUMN_ID = "__NO_STATUS__";
@@ -40,9 +43,8 @@ function resolveColumnId(status: string, columns: string[]): string {
   if (!trimmed) {
     return NO_STATUS_COLUMN_ID;
   }
-  const matched = columns.find(
-    (col) => col.toLowerCase() === trimmed.toLowerCase()
-  );
+  const norm = normalizeStatusKey(trimmed);
+  const matched = columns.find((col) => normalizeStatusKey(col) === norm);
   return matched ?? NO_STATUS_COLUMN_ID;
 }
 
@@ -51,6 +53,7 @@ interface KanbanCardProps {
   columnId: string;
   todayStr: string;
   dragLabel: string;
+  copy: Translations;
   onOpen: (relPath: string) => void;
 }
 
@@ -59,6 +62,7 @@ function KanbanCard({
   columnId,
   todayStr,
   dragLabel,
+  copy,
   onOpen,
 }: KanbanCardProps) {
   const cardId = getTaskItemKey(item);
@@ -93,7 +97,7 @@ function KanbanCard({
           )(e);
         }
       }}
-      className="group flex flex-col gap-2 rounded-lg border p-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
+      className="nyatat-card-interactive group flex flex-col gap-2 rounded-lg border p-2.5 text-left hover:border-[var(--border-strong)]"
     >
       <div className="flex items-start justify-between gap-1.5">
         <button
@@ -125,14 +129,14 @@ function KanbanCard({
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {item.priority && (
             <span
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 capitalize"
+              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
               style={{
                 backgroundColor: "var(--bg-hover)",
                 color: "var(--text-secondary)",
               }}
             >
               <PrioritySignalIcon priority={item.priority} size={12} />
-              <span>{item.priority}</span>
+              <span>{formatLocalizedPriority(item.priority, copy)}</span>
             </span>
           )}
 
@@ -179,6 +183,7 @@ interface KanbanColumnProps {
   dragLabel: string;
   collapseLabel: string;
   expandLabel: string;
+  copy: Translations;
   onOpen: (relPath: string) => void;
 }
 
@@ -194,6 +199,7 @@ function KanbanColumn({
   dragLabel,
   collapseLabel,
   expandLabel,
+  copy,
   onOpen,
 }: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({
@@ -206,12 +212,13 @@ function KanbanColumn({
       ref={setNodeRef}
       data-testid={testId}
       aria-label={title}
-      className="flex min-h-[260px] flex-col rounded-xl border p-2.5 transition-colors"
+      className={`flex min-h-[260px] flex-col rounded-xl border p-2.5 transition-[width,background-color,border-color,box-shadow] duration-200 ${
+        collapsed ? "w-[164px] shrink-0" : "min-w-[224px] max-w-[300px] flex-1"
+      }`}
       style={{
-        width: collapsed ? "172px" : "264px",
-        flexShrink: 0,
         borderColor: isOver ? "var(--accent)" : "var(--border-subtle)",
         backgroundColor: isOver ? "var(--bg-active)" : "var(--bg-sidebar)",
+        boxShadow: isOver ? "0 0 0 1px var(--accent)" : undefined,
       }}
     >
       <div className="mb-2 flex items-center justify-between gap-2 px-1">
@@ -260,6 +267,7 @@ function KanbanColumn({
               columnId={columnId}
               todayStr={todayStr}
               dragLabel={dragLabel}
+              copy={copy}
               onOpen={onOpen}
             />
           ))}
@@ -396,13 +404,14 @@ export function KanbanBoard({
           <KanbanColumn
             key={col}
             columnId={col}
-            title={col}
+            title={formatLocalizedStatus(col, copy, activeColumns)}
             testId={`kanban-column-${col}`}
             items={grouped.get(col) ?? []}
             todayStr={todayStr}
             dragLabel={copy.views.dragCard}
             collapseLabel={copy.views.collapseColumn}
             expandLabel={copy.views.expandColumn}
+            copy={copy}
             onOpen={handleOpen}
           />
         ))}
@@ -419,6 +428,7 @@ export function KanbanBoard({
           dragLabel={copy.views.dragCard}
           collapseLabel={copy.views.collapseColumn}
           expandLabel={copy.views.expandColumn}
+          copy={copy}
           onOpen={handleOpen}
         />
       </div>

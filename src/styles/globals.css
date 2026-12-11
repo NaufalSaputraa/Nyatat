@@ -20,6 +20,9 @@
   --success: #15803D;
   --warning: #B45309;
   --shadow-drawer: -8px 0 24px rgba(28, 25, 23, 0.08);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme="dark"] {
@@ -86,14 +89,328 @@ body,
   background: transparent;
 }
 
+.nyatat-tab-strip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.nyatat-tab-strip::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* --- Purposeful Motion & Tactile Micro-interactions (Calm Precision v2) --- */
+@keyframes nyatatPopoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nyatatModalBackdrop {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes nyatatModalSurface {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nyatatDrawerRight {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes nyatatToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nyatatPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nyatatToastProgress {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes nyatatStaggerItem {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes nyatatTabBarIn {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.45);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes nyatatCheckPop {
+  0% {
+    transform: scale(0.86);
+  }
+  55% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.nyatat-popover-in {
+  animation: nyatatPopoverIn 140ms var(--ease-out-expo) both;
+  transform-origin: top center;
+}
+
+.nyatat-modal-backdrop {
+  animation: nyatatModalBackdrop 150ms ease-out both;
+}
+
+.nyatat-modal-surface {
+  animation: nyatatModalSurface 180ms var(--ease-out-expo) both;
+}
+
+.nyatat-drawer-right {
+  animation: nyatatDrawerRight 200ms var(--ease-out-expo) both;
+}
+
+.nyatat-toast-in {
+  animation: nyatatToastIn 180ms var(--ease-out-expo) both;
+}
+
+.nyatat-panel-enter {
+  animation: nyatatPanelEnter 160ms var(--ease-out-expo) both;
+}
+
+.nyatat-check-pop {
+  animation: nyatatCheckPop 180ms var(--ease-spring) both;
+}
+
+.nyatat-btn {
+  transition:
+    background-color 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease,
+    box-shadow 130ms ease,
+    transform 100ms var(--ease-spring);
+}
+
+.nyatat-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.nyatat-icon-btn {
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease,
+    transform 100ms var(--ease-spring);
+}
+
+.nyatat-icon-btn:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+.nyatat-chevron {
+  transition: transform 150ms var(--ease-out-expo);
+}
+
+.nyatat-card-interactive {
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    transform 140ms var(--ease-out-expo);
+}
+
+.nyatat-card-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.06);
+  transform: translateY(-1px);
+}
+
+[data-theme="dark"] .nyatat-card-interactive:hover {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* Smooth CSS Grid collapse disclosure */
+.nyatat-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 210ms var(--ease-out-expo),
+    opacity 160ms ease;
+}
+
+.nyatat-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.nyatat-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Smooth sidebar glide */
+.nyatat-sidebar-shell {
+  width: 260px;
+  opacity: 1;
+  transition:
+    width 220ms var(--ease-out-expo),
+    opacity 180ms ease,
+    border-color 180ms ease;
+}
+
+.nyatat-sidebar-shell[data-collapsed="true"] {
+  width: 0;
+  opacity: 0;
+  border-right-color: transparent !important;
+  pointer-events: none;
+}
+
+.nyatat-sidebar-inner {
+  width: 260px;
+  transform: translateX(0);
+  transition: transform 220ms var(--ease-out-expo);
+}
+
+.nyatat-sidebar-shell[data-collapsed="true"] .nyatat-sidebar-inner {
+  transform: translateX(-16px);
+}
+
+/* Subtle modal/drawer backdrop blur */
+.nyatat-backdrop-blur {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+/* Undo toast countdown progress */
+.nyatat-toast-progress {
+  transform-origin: left center;
+  animation: nyatatToastProgress 4000ms linear forwards;
+}
+
+/* Staggered list entrance */
+.nyatat-stagger-item {
+  animation: nyatatStaggerItem 170ms var(--ease-out-expo) both;
+  animation-delay: calc(min(var(--stagger-i, 0), 6) * 20ms);
+}
+
+/* Active tab indicator reveal */
+.nyatat-tab-active-bar {
+  transform-origin: center;
+  animation: nyatatTabBarIn 160ms var(--ease-out-expo) both;
+}
+
+/* Velvety manual theme crossfade */
+html.nyatat-theme-transitioning,
+html.nyatat-theme-transitioning * {
+  transition:
+    background-color 200ms ease,
+    border-color 200ms ease,
+    color 180ms ease !important;
+}
+
+.nyatat-select {
+  appearance: none;
+  padding-right: 1.75rem;
+  cursor: pointer;
+  transition:
+    border-color 130ms ease,
+    background-color 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.nyatat-select:hover {
+  background-color: var(--bg-hover);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  .nyatat-popover-in,
+  .nyatat-modal-backdrop,
+  .nyatat-modal-surface,
+  .nyatat-drawer-right,
+  .nyatat-toast-in,
+  .nyatat-panel-enter {
+    animation-name: nyatatModalBackdrop;
+    animation-duration: 120ms;
+  }
+
+  .nyatat-check-pop {
+    animation: none;
+  }
+
+  .nyatat-btn:not(:disabled):active,
+  .nyatat-icon-btn:not(:disabled):active {
+    transform: none;
+  }
+
+  .nyatat-chevron {
+    transition-duration: 0.01ms;
+  }
+
+  .nyatat-collapse,
+  .nyatat-sidebar-shell,
+  .nyatat-sidebar-inner {
+    transition-duration: 0.01ms;
+  }
+
+  .nyatat-stagger-item,
+  .nyatat-tab-active-bar {
+    animation: none;
   }
 }
 

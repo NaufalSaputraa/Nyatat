@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -159,7 +159,7 @@ export function MiniCalendar() {
           <button
             type="button"
             onClick={handleToday}
-            className="rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+            className="nyatat-btn rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--accent)" }}
           >
             {copy.calendar.todayButton}
@@ -168,7 +168,7 @@ export function MiniCalendar() {
             type="button"
             onClick={goPrevMonth}
             aria-label={copy.calendar.prevMonth}
-            className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+            className="nyatat-icon-btn inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
             <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -177,7 +177,7 @@ export function MiniCalendar() {
             type="button"
             onClick={goNextMonth}
             aria-label={copy.calendar.nextMonth}
-            className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+            className="nyatat-icon-btn inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -196,14 +196,13 @@ export function MiniCalendar() {
                 ? copy.calendar.expandToMonth
                 : copy.calendar.collapseToWeek
             }
-            className="inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+            className="nyatat-icon-btn inline-flex h-5 w-5 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
-            {collapsedToWeek ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
+            <ChevronDown
+              className={`nyatat-chevron h-3.5 w-3.5 ${collapsedToWeek ? "" : "rotate-180"}`}
+              aria-hidden="true"
+            />
           </button>
         </div>
       </div>
@@ -231,7 +230,7 @@ export function MiniCalendar() {
               onClick={() => void openTodayTab(cell.isoDate)}
               aria-label={cell.isoDate}
               aria-current={isToday ? "date" : undefined}
-              className="tabular-nums relative flex h-6 flex-col items-center justify-center rounded text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+              className="nyatat-btn tabular-nums relative flex h-6 flex-col items-center justify-center rounded text-[11px] hover:bg-[var(--bg-hover)]"
               style={{
                 backgroundColor: isSelected
                   ? "var(--accent)"

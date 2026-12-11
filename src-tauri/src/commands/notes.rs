@@ -214,6 +214,43 @@ pub fn save_note_impl(
     write_and_index_note(ws, rel_path, &abs_path, &new_content, false)
 }
 
+pub fn create_folder_impl(
+    ws: &WorkspaceState,
+    parent_rel_path: &str,
+    folder_name: &str,
+) -> Result<String, AppError> {
+    let parent_rel = normalize_folder_rel(parent_rel_path)?;
+    if !parent_rel.is_empty() {
+        let parent_abs = resolve_safe_path(&ws.root, &parent_rel, true)?;
+        if !parent_abs.is_dir() {
+            return Err(AppError::InvalidPath(format!(
+                "Parent folder path is not a directory: {parent_rel}"
+            )));
+        }
+    }
+
+    let trimmed = folder_name.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidPath(
+            "Folder name cannot be empty".to_string(),
+        ));
+    }
+    let (safe_name, _) = sanitize_filename_stem(trimmed);
+    let rel_path = if parent_rel.is_empty() {
+        safe_name
+    } else {
+        format!("{parent_rel}/{safe_name}")
+    };
+    let abs_path = resolve_safe_path(&ws.root, &rel_path, false)?;
+    if std::fs::symlink_metadata(&abs_path).is_ok() {
+        return Err(AppError::InvalidPath(format!(
+            "Folder already exists: {rel_path}"
+        )));
+    }
+    std::fs::create_dir_all(&abs_path)?;
+    Ok(rel_path)
+}
+
 pub fn create_note_impl(
     ws: &WorkspaceState,
     folder_rel_path: &str,
@@ -868,6 +905,18 @@ pub async fn save_note(
         )
     })
     .await
+}
+
+#[tauri::command]
+pub async fn create_folder(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    parent_rel_path: String,
+    folder_name: String,
+) -> Result<String, AppError> {
+    ensure_main_window(&window)?;
+    let ws = state.active_workspace()?;
+    run_blocking(move || create_folder_impl(&ws, &parent_rel_path, &folder_name)).await
 }
 
 #[tauri::command]

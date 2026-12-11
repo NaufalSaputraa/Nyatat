@@ -3,10 +3,18 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import {
+  AlertCircle,
   ArrowUpRight,
+  CheckSquare,
+  ChevronRightSquare,
+  Code2,
   Copy,
   GripVertical,
+  Heading1,
+  Heading2,
+  Heading3,
   History,
+  Pilcrow,
   Search,
   Sparkles,
   Trash2,
@@ -39,6 +47,7 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { FileTreeNode } from "../../types/ipc";
 import { InlineAIMenu } from "../ai/InlineAIMenu";
 import { ExternalConflictBanner } from "../banners/ExternalConflictBanner";
+import { Tooltip } from "../ui/Tooltip";
 import { BacklinksPanel } from "./BacklinksPanel";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { MiniTOC, extractHeadingsFromMarkdown, type TocHeading } from "./MiniTOC";
@@ -408,7 +417,7 @@ export function TiptapEditor({
   const handleConvertInlineTask = useCallback(
     async (fallbackPos?: number) => {
       const activeEditor = editorRef.current;
-      if (!activeEditor || convertingTask) {
+      if (!activeEditor || activeEditor.isDestroyed || convertingTask) {
         return;
       }
       const taskInfo = findTaskItemInfoAtSelection(activeEditor, fallbackPos);
@@ -1010,7 +1019,7 @@ export function TiptapEditor({
   const docRevision = session?.revision ?? 0;
   const isDirty = session?.isDirty ?? false;
   useEffect(() => {
-    if (!editor || isDirty) {
+    if (!editor || editor.isDestroyed || isDirty) {
       return;
     }
     const latestMarkdown = doc?.bodyMarkdown ?? "";
@@ -1030,7 +1039,8 @@ export function TiptapEditor({
   const toggleEditorMode = useCallback(() => {
     setMode((prev) => {
       if (prev === "doc") {
-        const latest = editor ? serializeEditorMarkdown(editor) : rawDraft;
+        const latest =
+          editor && !editor.isDestroyed ? serializeEditorMarkdown(editor) : rawDraft;
         setRawDraft(latest);
         closeSlashMenu();
         setSelectionInfo(null);
@@ -1038,7 +1048,7 @@ export function TiptapEditor({
         setMathEditor((s) => (s.isOpen ? { ...s, isOpen: false } : s));
         return "raw";
       }
-      if (editor) {
+      if (editor && !editor.isDestroyed) {
         isApplyingExternalRef.current = true;
         editor.commands.setContent(rawDraft, {
           contentType: "markdown",
@@ -1050,7 +1060,7 @@ export function TiptapEditor({
     });
   }, [closeSlashMenu, editor, rawDraft]);
 
-  // Global/in-editor keyboard shortcuts: Ctrl+F, Ctrl+H, Ctrl+E
+  // Global/in-editor keyboard shortcuts: Ctrl+F, Ctrl+H (scoped), Ctrl+E (global when !compact)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) {
@@ -1067,9 +1077,6 @@ export function TiptapEditor({
         setFindOpen(true);
         setShowReplace(true);
         setFocusTrigger((n) => n + 1);
-      } else if (keyLower === "e") {
-        event.preventDefault();
-        toggleEditorMode();
       }
     };
 
@@ -1079,7 +1086,29 @@ export function TiptapEditor({
     }
     el.addEventListener("keydown", handleKeyDown);
     return () => el.removeEventListener("keydown", handleKeyDown);
-  }, [toggleEditorMode]);
+  }, []);
+
+  useEffect(() => {
+    if (compact) return undefined;
+    const handleGlobalModeToggle = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== "e") {
+        return;
+      }
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector('[role="dialog"][aria-modal="true"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      toggleEditorMode();
+    };
+    window.addEventListener("keydown", handleGlobalModeToggle);
+    return () => window.removeEventListener("keydown", handleGlobalModeToggle);
+  }, [compact, toggleEditorMode]);
 
   // Compute Find & Replace matches for current mode
   const docMatches = useMemo(() => {
@@ -1193,7 +1222,7 @@ export function TiptapEditor({
   };
 
   const handleTurnInto = (action: (ed: Editor) => void) => {
-    if (!editor || hoveredBlock.pos < 0) return;
+    if (!editor || editor.isDestroyed || hoveredBlock.pos < 0) return;
     const focusPos = Math.min(
       hoveredBlock.pos + 1,
       editor.state.doc.content.size
@@ -1204,7 +1233,9 @@ export function TiptapEditor({
   };
 
   const handleDuplicateBlock = () => {
-    if (!editor || !hoveredBlock.node || hoveredBlock.pos < 0) return;
+    if (!editor || editor.isDestroyed || !hoveredBlock.node || hoveredBlock.pos < 0) {
+      return;
+    }
     const insertAt = hoveredBlock.pos + hoveredBlock.node.nodeSize;
     editor
       .chain()
@@ -1215,7 +1246,9 @@ export function TiptapEditor({
   };
 
   const handleDeleteBlock = () => {
-    if (!editor || !hoveredBlock.node || hoveredBlock.pos < 0) return;
+    if (!editor || editor.isDestroyed || !hoveredBlock.node || hoveredBlock.pos < 0) {
+      return;
+    }
     editor
       .chain()
       .focus()
@@ -1329,7 +1362,7 @@ export function TiptapEditor({
   const folderColumns = folderViews[folderKey]?.kanbanColumns;
 
   const wordCount = countWords(mode === "raw" ? rawDraft : currentBody);
-  const readingMinutes = Math.max(1, Math.ceil(wordCount / 200));
+  const readingMinutes = wordCount === 0 ? 0 : Math.max(1, Math.ceil(wordCount / 200));
 
   const tocHeadings = useMemo(
     () => extractHeadingsFromMarkdown(mode === "raw" ? rawDraft : currentBody),
@@ -1426,7 +1459,7 @@ export function TiptapEditor({
     <div
       ref={containerRef}
       data-testid="nyatat-editor"
-      className={`mx-auto flex h-full w-full flex-col ${
+      className={`nyatat-panel-enter mx-auto flex h-full w-full flex-col ${
         compact ? "max-w-full gap-3" : "max-w-[700px] gap-4 px-6 py-6"
       }`}
     >
@@ -1473,84 +1506,102 @@ export function TiptapEditor({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => setHistoryOpen(true)}
-          aria-label={copy.editor.historyButton}
-          title={copy.editor.historyButton}
-          className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
+        <Tooltip
+          label={copy.editor.historyButton}
+          description={copy.editor.historyHint}
+          align="end"
         >
-          <History className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            aria-label={copy.editor.historyButton}
+            className="nyatat-icon-btn inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={{
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <History className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          onClick={() => {
-            setFindOpen((prev) => !prev);
-            setShowReplace(false);
-            setFocusTrigger((n) => n + 1);
-          }}
-          aria-label={copy.editor.findButton}
-          title={copy.editor.findButton}
-          className="inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-[var(--bg-hover)]"
-          style={{
-            borderColor: "var(--border-subtle)",
-            color: "var(--text-secondary)",
-          }}
-        >
-          <Search className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-
-        <div
-          role="group"
-          aria-label={copy.editor.toggleModeHint}
-          className="inline-flex rounded-md border p-0.5 text-xs"
-          style={{
-            borderColor: "var(--border-subtle)",
-            backgroundColor: "var(--bg-sidebar)",
-          }}
+        <Tooltip
+          label={copy.editor.findButton}
+          description={copy.editor.findHint}
+          shortcut="Ctrl+F"
+          align="end"
         >
           <button
             type="button"
             onClick={() => {
-              if (mode !== "doc") toggleEditorMode();
+              setFindOpen((prev) => !prev);
+              setShowReplace(false);
+              setFocusTrigger((n) => n + 1);
             }}
-            aria-pressed={mode === "doc"}
-            className="rounded px-2 py-0.5 font-medium transition-colors"
+            aria-label={copy.editor.findButton}
+            className="nyatat-icon-btn inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs hover:bg-[var(--bg-hover)]"
             style={{
-              backgroundColor:
-                mode === "doc" ? "var(--bg-canvas)" : "transparent",
-              color:
-                mode === "doc"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
+              borderColor: "var(--border-subtle)",
+              color: "var(--text-secondary)",
             }}
           >
-            {copy.editor.modeDoc}
+            <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (mode !== "raw") toggleEditorMode();
-            }}
-            aria-pressed={mode === "raw"}
-            className="rounded px-2 py-0.5 font-medium transition-colors"
+        </Tooltip>
+
+        <Tooltip
+          label={copy.editor.toggleModeHint}
+          description={copy.editor.modeToggleDesc}
+          shortcut="Ctrl+E"
+          align="end"
+        >
+          <div
+            role="group"
+            aria-label={copy.editor.toggleModeHint}
+            className="inline-flex rounded-md border p-0.5 text-xs"
             style={{
-              backgroundColor:
-                mode === "raw" ? "var(--bg-canvas)" : "transparent",
-              color:
-                mode === "raw"
-                  ? "var(--text-primary)"
-                  : "var(--text-secondary)",
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-sidebar)",
             }}
           >
-            {copy.editor.modeRaw}
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (mode !== "doc") toggleEditorMode();
+              }}
+              aria-pressed={mode === "doc"}
+              className="nyatat-btn rounded px-2 py-0.5 font-medium"
+              style={{
+                backgroundColor:
+                  mode === "doc" ? "var(--bg-canvas)" : "transparent",
+                color:
+                  mode === "doc"
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              {copy.editor.modeDoc}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (mode !== "raw") toggleEditorMode();
+              }}
+              aria-pressed={mode === "raw"}
+              className="nyatat-btn rounded px-2 py-0.5 font-medium"
+              style={{
+                backgroundColor:
+                  mode === "raw" ? "var(--bg-canvas)" : "transparent",
+                color:
+                  mode === "raw"
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              {copy.editor.modeRaw}
+            </button>
+          </div>
+        </Tooltip>
       </div>
 
       <ExternalConflictBanner relPath={relPath} />
@@ -1651,18 +1702,18 @@ export function TiptapEditor({
         folderColumns={folderColumns}
       />
 
-      {tocHeadings.length > 0 && (
+      {tocHeadings.length >= 2 && (
         <MiniTOC
           headings={tocHeadings}
           activeHeadingId={activeHeadingId ?? tocHeadings[0]?.id ?? null}
           onJumpToHeading={handleJumpToHeading}
-          defaultCollapsed={compact}
+          defaultCollapsed={compact || tocHeadings.length >= 6}
         />
       )}
 
       {mode === "doc" ? (
         <div className="relative flex-1">
-          {editor && (
+          {editor && !editor.isDestroyed && (
             <DragHandle
               editor={editor}
               onNodeChange={({ node, pos }) => {
@@ -1685,7 +1736,7 @@ export function TiptapEditor({
                   <div
                     role="menu"
                     aria-label={copy.editor.dragHandleLabel}
-                    className="absolute top-7 left-0 z-30 w-44 rounded-lg border p-1 text-xs shadow-lg"
+                    className="nyatat-popover-in absolute top-7 left-0 z-30 w-56 rounded-xl border p-1.5 text-xs shadow-xl"
                     style={{
                       borderColor: "var(--border-strong)",
                       backgroundColor: "var(--bg-elevated)",
@@ -1704,9 +1755,10 @@ export function TiptapEditor({
                       onClick={() =>
                         handleTurnInto((ed) => ed.chain().setParagraph().run())
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockParagraph}
+                      <Pilcrow className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockParagraph}</span>
                     </button>
                     <button
                       type="button"
@@ -1716,9 +1768,10 @@ export function TiptapEditor({
                           ed.chain().setHeading({ level: 1 }).run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockHeading1}
+                      <Heading1 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockHeading1}</span>
                     </button>
                     <button
                       type="button"
@@ -1728,9 +1781,10 @@ export function TiptapEditor({
                           ed.chain().setHeading({ level: 2 }).run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockHeading2}
+                      <Heading2 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockHeading2}</span>
                     </button>
                     <button
                       type="button"
@@ -1740,9 +1794,10 @@ export function TiptapEditor({
                           ed.chain().setHeading({ level: 3 }).run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockHeading3}
+                      <Heading3 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockHeading3}</span>
                     </button>
                     <button
                       type="button"
@@ -1752,9 +1807,10 @@ export function TiptapEditor({
                           ed.chain().toggleTaskList().run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockTaskList}
+                      <CheckSquare className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockTaskList}</span>
                     </button>
                     <button
                       type="button"
@@ -1762,9 +1818,10 @@ export function TiptapEditor({
                       onClick={() =>
                         handleTurnInto((ed) => ed.chain().setDetails().run())
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockDetails}
+                      <ChevronRightSquare className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockDetails}</span>
                     </button>
                     <button
                       type="button"
@@ -1774,9 +1831,10 @@ export function TiptapEditor({
                           ed.chain().toggleCallout({ calloutType: "NOTE" }).run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockCallout}
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockCallout}</span>
                     </button>
                     <button
                       type="button"
@@ -1786,9 +1844,10 @@ export function TiptapEditor({
                           ed.chain().toggleCodeBlock().run()
                         )
                       }
-                      className="block w-full rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      {copy.editor.blockCodeBlock}
+                      <Code2 className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{copy.editor.blockCodeBlock}</span>
                     </button>
 
                     <div
@@ -1808,10 +1867,10 @@ export function TiptapEditor({
                           toggleBlockMenu(false);
                           void handleConvertInlineTask(hoveredBlock.pos);
                         }}
-                        className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                        className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)] disabled:opacity-60"
                       >
-                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                        <span>{copy.editor.convertToTask}</span>
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--accent)" }} aria-hidden="true" />
+                        <span className="font-medium">{copy.editor.convertToTask}</span>
                       </button>
                     )}
 
@@ -1819,19 +1878,19 @@ export function TiptapEditor({
                       type="button"
                       role="menuitem"
                       onClick={handleDuplicateBlock}
-                      className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                     >
-                      <Copy className="h-3 w-3" aria-hidden="true" />
+                      <Copy className="h-3.5 w-3.5 shrink-0" style={{ color: "var(--text-secondary)" }} aria-hidden="true" />
                       <span>{copy.editor.duplicateBlock}</span>
                     </button>
                     <button
                       type="button"
                       role="menuitem"
                       onClick={handleDeleteBlock}
-                      className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
+                      className="nyatat-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-[var(--bg-hover)]"
                       style={{ color: "var(--danger)" }}
                     >
-                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>{copy.editor.deleteBlock}</span>
                     </button>
                   </div>
@@ -1849,6 +1908,12 @@ export function TiptapEditor({
               selectedIndex={slashState.selectedIndex}
               position={slashState.position}
               emptyLabel={copy.editor.slashEmpty}
+              categoryLabels={{
+                ai: copy.editor.catAi,
+                basic: copy.editor.catBasic,
+                lists: copy.editor.catLists,
+                advanced: copy.editor.catAdvanced,
+              }}
               onHoverIndex={(idx) =>
                 setSlashState((prev) => ({ ...prev, selectedIndex: idx }))
               }
@@ -1889,7 +1954,7 @@ export function TiptapEditor({
               role="dialog"
               aria-label={copy.editor.mathEditTitle}
               data-testid="math-editor-popover"
-              className="fixed z-30 w-80 rounded-lg border p-3 shadow-lg"
+              className="nyatat-popover-in fixed z-30 w-80 rounded-lg border p-3 shadow-lg"
               style={{
                 top: `${mathEditor.position.top}px`,
                 left: `${mathEditor.position.left}px`,

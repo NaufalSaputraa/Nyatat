@@ -88,6 +88,13 @@ fn md_link_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"!?\[([^\]]*)\]\([^)]+\)").expect("valid markdown link regex"))
 }
 
+fn html_tag_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)</?(?:details|summary)(?:\s[^>]*)?>").expect("valid toggle tag regex")
+    })
+}
+
 pub(crate) struct FrontmatterSplit<'a> {
     pub(crate) raw_frontmatter: Option<&'a str>,
     pub(crate) inner_yaml: Option<&'a str>,
@@ -604,7 +611,11 @@ fn strip_markdown_line_for_plain_text(line: &str, in_fence: bool) -> String {
     }
     out.push_str(&replaced_links[cursor..]);
 
-    out.replace("**", "")
+    // Strip simple HTML tags (e.g. <details>, <summary>, </summary>) so FTS5 snippets stay clean
+    let no_html = html_tag_regex().replace_all(&out, "");
+
+    no_html
+        .replace("**", "")
         .replace("__", "")
         .replace("~~", "")
         .replace('`', "")
@@ -1125,5 +1136,17 @@ Intro linking [[Project Alpha#Scope|Alpha]]
             rewritten,
             "Lihat [[Catatan Baru]], [[éé]], dan [[ab日本]] lalu [[Catatan Baru|Ide]].\n"
         );
+    }
+
+    #[test]
+    fn test_plain_text_strips_details_and_summary_html_tags() {
+        let md = "<details>\n<summary>Click to expand details</summary>\n\nHidden toggle content.\n\n</details>\n";
+        let parsed = parse_note_content("Toggle.md", md);
+        assert!(!parsed.plain_text.contains("<details>"));
+        assert!(!parsed.plain_text.contains("</details>"));
+        assert!(!parsed.plain_text.contains("<summary>"));
+        assert!(!parsed.plain_text.contains("</summary>"));
+        assert!(parsed.plain_text.contains("Click to expand details"));
+        assert!(parsed.plain_text.contains("Hidden toggle content."));
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   observeElementRect,
   type Rect,
@@ -17,6 +17,51 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { Priority, TaskItem, TemplateInfo } from "../../types/ipc";
 
 export const DEFAULT_KANBAN_COLUMNS = ["To Do", "In Progress", "Done"];
+
+export function normalizeStatusKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+export function formatStatusLabel(
+  raw: string,
+  columns: string[] = DEFAULT_KANBAN_COLUMNS
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const norm = normalizeStatusKey(trimmed);
+  const matchedCol = columns.find((col) => normalizeStatusKey(col) === norm);
+  if (matchedCol) return matchedCol;
+  if (norm === "todo") return "To Do";
+  if (norm === "inprogress") return "In Progress";
+  if (norm === "done") return "Done";
+  return trimmed
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function formatLocalizedStatus(
+  raw: string,
+  copy: Translations,
+  columns: string[] = DEFAULT_KANBAN_COLUMNS
+): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return copy.views.noStatus;
+  const norm = normalizeStatusKey(trimmed);
+  if (norm === "todo") return copy.views.statusTodo;
+  if (norm === "inprogress") return copy.views.statusInProgress;
+  if (norm === "done") return copy.views.statusDone;
+  return formatStatusLabel(trimmed, columns);
+}
+
+export function formatLocalizedPriority(
+  priority: Priority | null | undefined,
+  copy: Translations
+): string {
+  if (priority === "high") return copy.editor.priorityHigh;
+  if (priority === "medium") return copy.editor.priorityMedium;
+  if (priority === "low") return copy.editor.priorityLow;
+  return copy.editor.priorityNone;
+}
 
 export function observeScrollRect<T extends Element>(
   instance: Virtualizer<T, Element>,
@@ -95,9 +140,8 @@ export function getNextStatus(
   columns: string[] = DEFAULT_KANBAN_COLUMNS
 ): string {
   const list = columns.length > 0 ? columns : DEFAULT_KANBAN_COLUMNS;
-  const idx = list.findIndex(
-    (c) => c.toLowerCase() === currentStatus.trim().toLowerCase()
-  );
+  const normCurrent = normalizeStatusKey(currentStatus);
+  const idx = list.findIndex((c) => normalizeStatusKey(c) === normCurrent);
   if (idx < 0) {
     return list[0];
   }
@@ -174,7 +218,7 @@ export function StatusRingIcon({
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
-        className="shrink-0"
+        className="nyatat-check-pop shrink-0"
       >
         <circle cx="8" cy="8" r="6.5" fill="var(--success)" />
         <path
@@ -196,7 +240,7 @@ export function StatusRingIcon({
         viewBox="0 0 16 16"
         fill="none"
         aria-hidden="true"
-        className="shrink-0"
+        className="nyatat-check-pop shrink-0"
       >
         <circle
           cx="8"
@@ -298,12 +342,43 @@ export function NewNoteTemplatePicker({
   copy,
   onCreated,
 }: NewNoteTemplatePickerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const createAndOpenNote = useWorkspaceStore((s) => s.createAndOpenNote);
   const [open, setOpen] = useState(false);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const frame = requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+    });
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -349,13 +424,13 @@ export function NewNoteTemplatePicker({
   };
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors"
+        className="nyatat-btn inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
         style={{
           backgroundColor: "var(--accent)",
           color: "var(--accent-fg)",
@@ -369,17 +444,30 @@ export function NewNoteTemplatePicker({
         <div
           role="dialog"
           aria-label={copy.views.templatesLabel}
-          className="absolute top-10 right-0 z-30 w-64 rounded-xl border p-3 shadow-lg"
+          className="nyatat-popover-in absolute top-10 right-0 z-30 w-72 rounded-xl border p-3 shadow-xl"
           style={{
             borderColor: "var(--border-strong)",
             backgroundColor: "var(--bg-elevated)",
             color: "var(--text-primary)",
           }}
         >
+          <p
+            className="mb-2 text-[11px] leading-snug"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {copy.views.templatesHint}
+          </p>
           <input
+            ref={titleInputRef}
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void handleCreate();
+              }
+            }}
             placeholder={copy.views.newNoteTitlePlaceholder}
             aria-label={copy.views.newNoteTitlePlaceholder}
             className="mb-2.5 w-full rounded-lg border px-2.5 py-1.5 text-xs"

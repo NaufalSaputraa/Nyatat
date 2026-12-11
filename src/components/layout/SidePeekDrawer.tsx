@@ -37,7 +37,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
       role="complementary"
       aria-label={`${copy.sidePeek.title}: ${displayTitle}`}
       data-testid="side-peek-drawer"
-      className="nyatat-no-print flex h-full w-[480px] max-w-[90vw] shrink-0 flex-col border-l"
+      className="nyatat-drawer-right nyatat-no-print flex h-full w-[480px] max-w-[90vw] shrink-0 flex-col border-l"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-elevated)",
@@ -72,7 +72,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
             onClick={() => void handleOpenFull()}
             aria-label={copy.sidePeek.openFull}
             title={copy.sidePeek.openFull}
-            className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium hover:bg-[var(--bg-hover)]"
+            className="nyatat-btn inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
             <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -83,7 +83,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
             onClick={closeSidePeek}
             aria-label={copy.sidePeek.close}
             title={copy.sidePeek.close}
-            className="inline-flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
+            className="nyatat-icon-btn inline-flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -99,7 +99,7 @@ export function SidePeekDrawer({ renderContent }: SidePeekDrawerProps) {
             {copy.sidePeek.loading}
           </p>
         ) : (
-          <TiptapEditor relPath={doc.relPath} compact />
+          <TiptapEditor key={`peek-${doc.relPath}`} relPath={doc.relPath} compact />
         )}
       </div>
     </aside>

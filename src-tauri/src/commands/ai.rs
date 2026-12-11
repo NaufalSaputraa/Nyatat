@@ -12,9 +12,9 @@ use tauri::ipc::Channel;
 
 use crate::ai::{
     build_ask_prompts, build_inline_prompts, build_tier2_prompts, complete_text,
-    ensure_api_key_if_required, parse_tier2_json_response, stream_completion,
-    validate_endpoint_for_local_lock, validate_model_name, AiConfig, AiConfigStored, AiProvider,
-    AiStreamEvent, OsKeyringSecretStore, SecretStore,
+    ensure_api_key_if_required, parse_tier2_json_response, stream_completion, test_connection,
+    validate_endpoint_for_local_lock, validate_model_name, AiConfig, AiConfigStored,
+    AiConnectionTestResult, AiProvider, AiStreamEvent, OsKeyringSecretStore, SecretStore,
 };
 use crate::state::{
     ensure_main_window, ensure_quick_capture_or_main_window, flatten_tree_files, read_app_config_file,
@@ -549,6 +549,36 @@ pub async fn ai_save_config(
         )
     })
     .await
+}
+
+#[tauri::command]
+pub async fn ai_test_connection(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    provider: AiProvider,
+    endpoint_url: String,
+    model: String,
+    local_only_lock: bool,
+    api_key: Option<String>,
+) -> Result<AiConnectionTestResult, AppError> {
+    ensure_main_window(&window)?;
+    let ctx = ConfigContext::from_state(&state);
+    let trimmed_override = api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+    let effective_key = match trimmed_override {
+        Some(k) => Some(k),
+        None => run_blocking(move || {
+            let store = OsKeyringSecretStore::new(&ctx.app_config_root);
+            store.get_secret(&provider.keyring_account())
+        })
+        .await?,
+    };
+    let stored = AiConfigStored {
+        provider,
+        endpoint_url: endpoint_url.trim().to_string(),
+        model: model.trim().to_string(),
+        local_only_lock,
+    };
+    test_connection(&stored, effective_key.as_deref()).await
 }
 
 #[tauri::command]

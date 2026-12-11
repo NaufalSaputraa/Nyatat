@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Tag, X } from "lucide-react";
+import { ChevronRight, Plus, Tag, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import {
@@ -8,6 +8,17 @@ import {
 } from "../../lib/dateUtils";
 import { useEditorStore } from "../../stores/editorStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import type { Priority } from "../../types/ipc";
+import { Collapse } from "../ui/Collapse";
+import { DateTimePicker } from "../ui/DateTimePicker";
+import { SelectPopover } from "../ui/SelectPopover";
+import {
+  PrioritySignalIcon,
+  StatusRingIcon,
+  formatLocalizedPriority,
+  formatLocalizedStatus,
+  normalizeStatusKey,
+} from "../views/taskViewUtils";
 
 const RESERVED_FRONTMATTER_KEYS = new Set([
   "id",
@@ -16,6 +27,8 @@ const RESERVED_FRONTMATTER_KEYS = new Set([
   "status",
   "priority",
   "due_date",
+  "dueDate",
+  "due",
   "reminder_at",
   "tags",
 ]);
@@ -59,7 +72,9 @@ export function PropertiesPanel({
 
   const status = asString(frontmatter.status);
   const priority = asString(frontmatter.priority);
-  const dueDate = asString(frontmatter.due_date);
+  const dueDate = asString(
+    frontmatter.due_date ?? frontmatter.dueDate ?? frontmatter.due
+  );
   const reminderAt = asString(frontmatter.reminder_at);
   const tags = asTags(frontmatter.tags);
 
@@ -67,8 +82,17 @@ export function PropertiesPanel({
     ([key]) => !RESERVED_FRONTMATTER_KEYS.has(key)
   );
 
+  const matchedFolderStatus = folderColumns.find(
+    (col) => normalizeStatusKey(col) === normalizeStatusKey(status)
+  );
+  const selectStatusValue = matchedFolderStatus ?? status;
+
   const statusOptions = Array.from(
-    new Set(status ? [...folderColumns, status] : folderColumns)
+    new Set(
+      selectStatusValue && !folderColumns.includes(selectStatusValue)
+        ? [...folderColumns, selectStatusValue]
+        : folderColumns
+    )
   );
 
   const patchProps = (patch: Record<string, unknown>) => {
@@ -125,14 +149,13 @@ export function PropertiesPanel({
                 ? copy.editor.collapseProperties
                 : copy.editor.expandProperties
             }
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-[var(--bg-hover)]"
+            className="nyatat-btn inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium hover:bg-[var(--bg-hover)]"
             style={{ color: "var(--text-secondary)" }}
           >
-            {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
+            <ChevronRight
+              className={`nyatat-chevron h-3.5 w-3.5 ${expanded ? "rotate-90" : ""}`}
+              aria-hidden="true"
+            />
             <span>{copy.editor.properties}</span>
           </button>
 
@@ -150,7 +173,7 @@ export function PropertiesPanel({
                 color: "var(--text-primary)",
               }}
             >
-              {status}
+              {formatLocalizedStatus(status, copy, folderColumns)}
             </span>
           )}
 
@@ -162,7 +185,7 @@ export function PropertiesPanel({
                 color: "var(--accent)",
               }}
             >
-              {priority}
+              {formatLocalizedPriority(priority as Priority, copy)}
             </span>
           )}
 
@@ -214,91 +237,111 @@ export function PropertiesPanel({
         </div>
       </div>
 
-      {expanded && (
+      <Collapse open={expanded}>
         <div
           className="grid grid-cols-1 gap-2 border-t px-3 py-2.5 sm:grid-cols-2"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          <label className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <span style={{ color: "var(--text-secondary)" }}>
               {copy.editor.propStatus}
             </span>
-            <select
-              aria-label={copy.editor.propStatus}
-              value={status}
-              onChange={(e) =>
-                patchProps({ status: e.target.value || null })
-              }
-              className="min-w-[140px] rounded border px-2 py-1 text-xs"
-              style={{
-                borderColor: "var(--border-strong)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <option value="">{copy.editor.clearValue}</option>
-              {statusOptions.map((col) => (
-                <option key={col} value={col}>
-                  {col}
-                </option>
-              ))}
-            </select>
-          </label>
+            <SelectPopover
+              ariaLabel={copy.editor.propStatus}
+              value={selectStatusValue}
+              compact
+              minWidth={168}
+              className="min-w-[148px]"
+              options={[
+                {
+                  value: "",
+                  label: copy.editor.clearStatusOption,
+                  icon: <StatusRingIcon status="" isDone={false} size={13} />,
+                },
+                ...statusOptions.map((col) => ({
+                  value: col,
+                  label: formatLocalizedStatus(col, copy, folderColumns),
+                  icon: (
+                    <StatusRingIcon
+                      status={col}
+                      isDone={normalizeStatusKey(col) === "done"}
+                      size={13}
+                    />
+                  ),
+                })),
+              ]}
+              onChange={(val) => patchProps({ status: val || null })}
+            />
+          </div>
 
-          <label className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <span style={{ color: "var(--text-secondary)" }}>
               {copy.editor.propPriority}
             </span>
-            <select
-              aria-label={copy.editor.propPriority}
+            <SelectPopover
+              ariaLabel={copy.editor.propPriority}
               value={priority}
-              onChange={(e) =>
-                patchProps({ priority: e.target.value || null })
-              }
-              className="min-w-[140px] rounded border px-2 py-1 text-xs"
-              style={{
-                borderColor: "var(--border-strong)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
-            >
-              <option value="">{copy.editor.priorityNone}</option>
-              <option value="high">{copy.editor.priorityHigh}</option>
-              <option value="medium">{copy.editor.priorityMedium}</option>
-              <option value="low">{copy.editor.priorityLow}</option>
-            </select>
-          </label>
+              compact
+              minWidth={168}
+              className="min-w-[148px]"
+              options={[
+                {
+                  value: "",
+                  label: copy.editor.clearPriorityOption,
+                  icon: <PrioritySignalIcon priority={null} size={13} />,
+                },
+                {
+                  value: "high",
+                  label: copy.editor.priorityHigh,
+                  icon: <PrioritySignalIcon priority="high" size={13} />,
+                },
+                {
+                  value: "medium",
+                  label: copy.editor.priorityMedium,
+                  icon: <PrioritySignalIcon priority="medium" size={13} />,
+                },
+                {
+                  value: "low",
+                  label: copy.editor.priorityLow,
+                  icon: <PrioritySignalIcon priority="low" size={13} />,
+                },
+              ]}
+              onChange={(val) => patchProps({ priority: val || null })}
+            />
+          </div>
 
-          <label className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <span style={{ color: "var(--text-secondary)" }}>
               {copy.editor.propDueDate}
             </span>
-            <input
-              type="date"
-              aria-label={copy.editor.propDueDate}
+            <DateTimePicker
+              ariaLabel={copy.editor.propDueDate}
+              mode="date"
               value={dueDate}
-              onChange={(e) =>
-                patchProps({ due_date: e.target.value || null })
+              compact
+              language={language}
+              className="min-w-[148px]"
+              onChange={(nextDate) =>
+                patchProps({
+                  due_date: nextDate || null,
+                  ...(frontmatter.due !== undefined ? { due: null } : {}),
+                })
               }
-              className="tabular-nums min-w-[140px] rounded border px-2 py-1 text-xs"
-              style={{
-                borderColor: "var(--border-strong)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
             />
-          </label>
+          </div>
 
-          <label className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2">
             <span style={{ color: "var(--text-secondary)" }}>
               {copy.editor.propReminderAt}
             </span>
-            <input
-              type="datetime-local"
-              aria-label={copy.editor.propReminderAt}
+            <DateTimePicker
+              ariaLabel={copy.editor.propReminderAt}
+              mode="datetime"
               value={toLocalDatetimeInputValue(reminderAt)}
-              onChange={(e) => {
-                const raw = e.target.value;
+              compact
+              language={language}
+              className="min-w-[148px]"
+              onChange={(raw) => {
                 if (!raw.trim()) {
                   patchProps({ reminder_at: null });
                   return;
@@ -309,14 +352,8 @@ export function PropertiesPanel({
                 }
                 patchProps({ reminder_at: utcIso });
               }}
-              className="tabular-nums min-w-[140px] rounded border px-2 py-1 text-xs"
-              style={{
-                borderColor: "var(--border-strong)",
-                backgroundColor: "var(--bg-canvas)",
-                color: "var(--text-primary)",
-              }}
             />
-          </label>
+          </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
             <span
@@ -467,7 +504,7 @@ export function PropertiesPanel({
             </button>
           </form>
         </div>
-      )}
+      </Collapse>
     </section>
   );
 }

@@ -135,6 +135,12 @@ export interface AiConfig {
   hasApiKey: boolean;
 }
 
+export interface AiConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+}
+
 export type AiStreamEvent =
   | { event: "delta"; data: { text: string } }
   | { event: "done"; data: { fullText: string } }

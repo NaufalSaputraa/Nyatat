@@ -16,6 +16,18 @@ export const en = {
     collapseFolder: "Collapse folder",
     pinNote: "Pin note",
     unpinNote: "Unpin note",
+    switchWorkspaceDesc: "Choose another local Markdown folder as your active workspace.",
+    newNoteDesc: "Create a new .md note in the workspace root.",
+    newFolder: "New folder",
+    newFolderPlaceholder: "Folder name...",
+    newFolderDesc: "Create a new folder in the workspace.",
+    rename: "Rename",
+    deleteItem: "Delete",
+    confirmDelete: "Delete?",
+    openInSplit: "Open in Split View",
+    moreActions: "More actions",
+    todayDesc: "Open today's daily journal and carry over unfinished tasks.",
+    allTasksDesc: "View and filter every task and checklist across your vault.",
   },
   calendar: {
     todayButton: "Today",
@@ -59,6 +71,22 @@ export const en = {
     themeDark: "Theme: Dark",
     themeSystem: "Theme: System",
     noTabs: "Workspace",
+    scrollTabsLeft: "Scroll tabs left",
+    scrollTabsRight: "Scroll tabs right",
+    allTabs: "All open tabs",
+    toggleSidebarDesc: "Show or hide the workspace sidebar and mini calendar.",
+    backDesc: "Navigate to the previous note or view in tab history.",
+    forwardDesc: "Navigate forward in tab history.",
+    searchDesc: "Instantly search titles, tags, and full note bodies (FTS5).",
+    quickCaptureDesc: "Type natural language tasks or reminders; press Tab for AI parse.",
+    languageDesc: "Switch interface copy between English and Indonesian.",
+    themeDesc: "Cycle between Light, Dark, and System appearance.",
+    splitViewDesc: "Open a second note side-by-side for reference or comparison.",
+    exportPdfDesc: "Print or save the active note as a clean PDF document.",
+    askAiDesc: "Chat with your BYOK AI using strict opt-in note or folder context.",
+    importNotionDesc: "Convert a Notion Markdown/CSV .zip export into local notes.",
+    diagnosticsDesc: "Inspect SQLite index health, watcher status, and export diagnostics.",
+    aiSettingsDesc: "Configure Gemini, OpenAI, or local Ollama + Local-Only Lock.",
   },
   workspace: {
     welcomeTitle: "Open your Markdown folder",
@@ -137,7 +165,9 @@ export const en = {
     chooseIcon: "Choose page icon",
     removeIcon: "Remove icon",
     customEmojiPlaceholder: "Paste emoji...",
+    searchEmojiPlaceholder: "Search or paste emoji...",
     applyIcon: "Apply",
+    taskCheckboxLabel: "Toggle task",
     properties: "Properties",
     expandProperties: "Expand properties",
     collapseProperties: "Collapse properties",
@@ -174,6 +204,31 @@ export const en = {
     convertingToTask: "Converting...",
     historyButton: "Version history",
     blockAi: "Ask AI",
+    catAi: "AI & Workflow",
+    catBasic: "Basic Blocks",
+    catLists: "Lists & Tasks",
+    catAdvanced: "Structured & Math",
+    blockParagraphDesc: "Plain text paragraph block.",
+    blockHeading1Desc: "Large top-level section title.",
+    blockHeading2Desc: "Medium subsection heading.",
+    blockHeading3Desc: "Small group or topic heading.",
+    blockBulletListDesc: "Unordered list with bullet points.",
+    blockOrderedListDesc: "Numbered list for step-by-step items.",
+    blockTaskListDesc: "Interactive checklist with [ ] / [x] sync.",
+    blockDetailsDesc: "Collapsible toggle block to hide or reveal notes.",
+    blockCodeBlockDesc: "Fenced code block with syntax highlighting.",
+    blockTableDesc: "3x3 Markdown table with header row.",
+    blockBlockquoteDesc: "Highlighted quotation or excerpt.",
+    blockCalloutDesc: "Admonition box (Note, Tip, Warning, Caution).",
+    blockMathDesc: "Offline KaTeX LaTeX formula block.",
+    blockDividerDesc: "Horizontal rule separating sections.",
+    blockAiDesc: "Draft, rewrite, or summarize with inline diff preview.",
+    convertToTaskDesc: "Promote this checklist item into its own Tasks/*.md page.",
+    clearStatusOption: "Not set",
+    clearPriorityOption: "No priority",
+    historyHint: "Browse local zstd version snapshots and restore safely.",
+    findHint: "Search and replace text inside the current note.",
+    modeToggleDesc: "Switch between visual block editor and raw Markdown source.",
     tocTitle: "Table of contents",
     tocExpand: "Expand outline",
     tocCollapse: "Collapse outline",
@@ -197,7 +252,9 @@ export const en = {
     newNoteTitlePlaceholder: "Note title...",
     blankNote: "Blank note",
     templatesLabel: "Templates",
+    templatesHint: "Pick a blank note or start from a file inside Templates/.",
     noTemplates: "No templates in Templates/",
+    priorityMenuHint: "Apply to selected tasks",
     createNote: "Create",
     colTitle: "Title",
     colStatus: "Status",
@@ -310,8 +367,16 @@ export const en = {
       "When enabled, non-loopback endpoints are blocked (NETWORK_BLOCKED) so notes never leave this device.",
     save: "Save Settings",
     saving: "Saving...",
+    testConnection: "Test Connection",
+    testingConnection: "Testing...",
     savedMessage: "Settings saved.",
     close: "Close",
+    modelSuggestionsLabel: "Suggested presets",
+    errorOllamaOffline: "Cannot reach local Ollama. Make sure Ollama is running and listening on the configured endpoint.",
+    errorConnectionFailed: "Connection failed. Check the endpoint URL and your network.",
+    errorAuthFailed: "Authentication failed. Please check your API key.",
+    errorNetworkBlocked: "Blocked by Local-Only Lock (NETWORK_BLOCKED). Disable Local-Only Lock to use external endpoints.",
+    technicalDetails: "Technical details",
   },
   inlineAi: {
     title: "Inline AI",
@@ -346,10 +411,13 @@ export const en = {
     noContextSelected:
       "No notes attached. Add context above or enable Workspace Search.",
     removeChip: "Remove context",
-    ragToggleLabel: "🔍 Search Entire Workspace (RAG)",
+    ragToggleLabel: "Search Entire Workspace (RAG)",
     ragHintCloud:
       "Off by default for cloud providers so notes stay private unless enabled.",
     ragHintLocal: "Enabled by default in local mode.",
+    searchNotesPlaceholder: "Filter notes...",
+    searchFoldersPlaceholder: "Filter folders...",
+    attachedBadge: "Added",
     queryLabel: "Ask a question",
     queryPlaceholder: "Ask about selected notes or your workspace...",
     submit: "Ask",
@@ -406,6 +474,16 @@ export const en = {
     exportedNotice: "Sanitized diagnostics bundle exported.",
     close: "Close",
   },
+  datePicker: {
+    selectDate: "Select date...",
+    selectDateTime: "Select date & time...",
+    today: "Today",
+    tomorrow: "Tomorrow",
+    nextWeek: "+7d",
+    timeLabel: "Time",
+    clear: "Clear",
+    done: "Done",
+  },
 } as const;
 
 export interface Translations {
@@ -426,6 +504,18 @@ export interface Translations {
     collapseFolder: string;
     pinNote: string;
     unpinNote: string;
+    switchWorkspaceDesc: string;
+    newNoteDesc: string;
+    newFolder: string;
+    newFolderPlaceholder: string;
+    newFolderDesc: string;
+    rename: string;
+    deleteItem: string;
+    confirmDelete: string;
+    openInSplit: string;
+    moreActions: string;
+    todayDesc: string;
+    allTasksDesc: string;
   };
   calendar: {
     todayButton: string;
@@ -456,6 +546,22 @@ export interface Translations {
     themeDark: string;
     themeSystem: string;
     noTabs: string;
+    scrollTabsLeft: string;
+    scrollTabsRight: string;
+    allTabs: string;
+    toggleSidebarDesc: string;
+    backDesc: string;
+    forwardDesc: string;
+    searchDesc: string;
+    quickCaptureDesc: string;
+    languageDesc: string;
+    themeDesc: string;
+    splitViewDesc: string;
+    exportPdfDesc: string;
+    askAiDesc: string;
+    importNotionDesc: string;
+    diagnosticsDesc: string;
+    aiSettingsDesc: string;
   };
   workspace: {
     welcomeTitle: string;
@@ -533,7 +639,9 @@ export interface Translations {
     chooseIcon: string;
     removeIcon: string;
     customEmojiPlaceholder: string;
+    searchEmojiPlaceholder: string;
     applyIcon: string;
+    taskCheckboxLabel: string;
     properties: string;
     expandProperties: string;
     collapseProperties: string;
@@ -570,6 +678,31 @@ export interface Translations {
     convertingToTask: string;
     historyButton: string;
     blockAi: string;
+    catAi: string;
+    catBasic: string;
+    catLists: string;
+    catAdvanced: string;
+    blockParagraphDesc: string;
+    blockHeading1Desc: string;
+    blockHeading2Desc: string;
+    blockHeading3Desc: string;
+    blockBulletListDesc: string;
+    blockOrderedListDesc: string;
+    blockTaskListDesc: string;
+    blockDetailsDesc: string;
+    blockCodeBlockDesc: string;
+    blockTableDesc: string;
+    blockBlockquoteDesc: string;
+    blockCalloutDesc: string;
+    blockMathDesc: string;
+    blockDividerDesc: string;
+    blockAiDesc: string;
+    convertToTaskDesc: string;
+    clearStatusOption: string;
+    clearPriorityOption: string;
+    historyHint: string;
+    findHint: string;
+    modeToggleDesc: string;
     tocTitle: string;
     tocExpand: string;
     tocCollapse: string;
@@ -593,7 +726,9 @@ export interface Translations {
     newNoteTitlePlaceholder: string;
     blankNote: string;
     templatesLabel: string;
+    templatesHint: string;
     noTemplates: string;
+    priorityMenuHint: string;
     createNote: string;
     colTitle: string;
     colStatus: string;
@@ -705,8 +840,16 @@ export interface Translations {
     localOnlyLockHint: string;
     save: string;
     saving: string;
+    testConnection: string;
+    testingConnection: string;
     savedMessage: string;
     close: string;
+    modelSuggestionsLabel: string;
+    errorOllamaOffline: string;
+    errorConnectionFailed: string;
+    errorAuthFailed: string;
+    errorNetworkBlocked: string;
+    technicalDetails: string;
   };
   inlineAi: {
     title: string;
@@ -743,6 +886,9 @@ export interface Translations {
     ragToggleLabel: string;
     ragHintCloud: string;
     ragHintLocal: string;
+    searchNotesPlaceholder: string;
+    searchFoldersPlaceholder: string;
+    attachedBadge: string;
     queryLabel: string;
     queryPlaceholder: string;
     submit: string;
@@ -797,5 +943,15 @@ export interface Translations {
     exporting: string;
     exportedNotice: string;
     close: string;
+  };
+  datePicker: {
+    selectDate: string;
+    selectDateTime: string;
+    today: string;
+    tomorrow: string;
+    nextWeek: string;
+    timeLabel: string;
+    clear: string;
+    done: string;
   };
 }

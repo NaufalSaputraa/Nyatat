@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "../../../App";
 import { useEditorStore } from "../../../stores/editorStore";
 import { useTaskStore } from "../../../stores/taskStore";
@@ -308,13 +308,13 @@ describe("Task 9: SmartInputModal, Global Shortcuts, and onCloseRequested Flush"
     const dateChip = await screen.findByRole("button", { name: /due date/i });
     fireEvent.click(dateChip);
 
-    const reminderInput = screen.getByLabelText(/reminder/i);
-    expect(() =>
-      fireEvent.change(reminderInput, { target: { value: "not-a-valid-date" } })
-    ).not.toThrow();
-
-    // Clearing the reminder input resets reminderAt to null cleanly
-    fireEvent.change(reminderInput, { target: { value: "" } });
+    const reminderBtn = screen.getByRole("button", { name: /^Reminder$/i, expanded: false });
+    fireEvent.click(reminderBtn);
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: /^Reminder$/i })).getByRole("button", {
+        name: /^Clear$/i,
+      })
+    );
     fireEvent.click(screen.getByRole("button", { name: /capture|save|create/i }));
 
     await waitFor(() =>

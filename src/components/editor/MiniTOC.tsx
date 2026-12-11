@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, List } from "lucide-react";
+import { ChevronRight, List } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import { Collapse } from "../ui/Collapse";
 
 export interface TocHeading {
   level: 1 | 2 | 3;
@@ -163,14 +164,13 @@ export function MiniTOC({
           aria-label={
             collapsed ? copy.editor.tocExpand : copy.editor.tocCollapse
           }
-          className="inline-flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] font-semibold tracking-wide uppercase hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+          className="nyatat-btn inline-flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-0.5 text-left text-[11px] font-semibold tracking-wide uppercase hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           style={{ color: "var(--text-secondary)" }}
         >
-          {collapsed ? (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
+          <ChevronRight
+            className={`nyatat-chevron h-3.5 w-3.5 shrink-0 ${!collapsed ? "rotate-90" : ""}`}
+            aria-hidden="true"
+          />
           <List className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">{copy.editor.tocTitle}</span>
         </button>
@@ -185,7 +185,7 @@ export function MiniTOC({
         </span>
       </div>
 
-      {!collapsed && (
+      <Collapse open={!collapsed}>
         <ul className="mt-1.5 space-y-0.5 border-t pt-1.5" style={{ borderColor: "var(--border-subtle)" }}>
           {headings.map((heading) => {
             const isActive = heading.id === effectiveActiveId;
@@ -217,7 +217,7 @@ export function MiniTOC({
             );
           })}
         </ul>
-      )}
+      </Collapse>
     </nav>
   );
 }

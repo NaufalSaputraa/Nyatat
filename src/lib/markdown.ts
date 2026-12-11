@@ -1655,6 +1655,9 @@ export function serializeDocToMarkdown(doc: JSONContent): string {
   return normalizeSerializedMarkdown(getMarkdownManager().serialize(doc));
 }
 
-export function serializeEditorMarkdown(editor: Editor): string {
+export function serializeEditorMarkdown(editor: Editor | null | undefined): string {
+  if (!editor || editor.isDestroyed) {
+    return "";
+  }
   return normalizeSerializedMarkdown(editor.getMarkdown());
 }

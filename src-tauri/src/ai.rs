@@ -12,7 +12,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const KEYRING_SERVICE: &str = "com.nyatat.app";
+pub const KEYRING_SERVICE: &str = "com.nyatat.desktop";
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const AI_CONNECT_TIMEOUT_SECS: u64 = 15;
 const AI_REQUEST_TIMEOUT_SECS: u64 = 120;
@@ -85,6 +85,14 @@ pub struct AiConfig {
     pub model: String,
     pub local_only_lock: bool,
     pub has_api_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -472,6 +480,78 @@ pub fn ensure_api_key_if_required(
         }
     }
     Ok(())
+}
+
+pub async fn test_connection(
+    config: &AiConfigStored,
+    api_key: Option<&str>,
+) -> Result<AiConnectionTestResult, AppError> {
+    let base_url = validate_endpoint_for_local_lock(&config.endpoint_url, config.local_only_lock)?;
+    validate_model_name(&config.model)?;
+    ensure_api_key_if_required(config.provider, &base_url, api_key)?;
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(10))
+        .redirect(if config.local_only_lock {
+            reqwest::redirect::Policy::none()
+        } else {
+            reqwest::redirect::Policy::limited(5)
+        })
+        .build()
+        .map_err(|e| AppError::AiError(format!("Failed to initialize HTTP client: {e}")))?;
+
+    let started = std::time::Instant::now();
+    let trimmed_path = base_url.path().trim_end_matches('/');
+
+    let resp = match config.provider {
+        AiProvider::Ollama => {
+            let mut url = base_url.clone();
+            url.set_path(&format!("{trimmed_path}/api/tags"));
+            client.get(url).send().await
+        }
+        AiProvider::OpenAi => {
+            let mut url = base_url.clone();
+            let path = if trimmed_path.ends_with("/v1") {
+                format!("{trimmed_path}/models")
+            } else {
+                format!("{trimmed_path}/v1/models")
+            };
+            url.set_path(&path);
+            let mut req = client.get(url);
+            if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+                req = req.header(AUTHORIZATION, format!("Bearer {key}"));
+            }
+            req.send().await
+        }
+        AiProvider::Gemini => {
+            let mut url = base_url.clone();
+            url.set_path(&format!(
+                "{trimmed_path}/v1beta/models/{}",
+                config.model.trim()
+            ));
+            let mut req = client.get(url);
+            if let Some(key) = api_key.map(str::trim).filter(|k| !k.is_empty()) {
+                req = req.header("x-goog-api-key", key);
+            }
+            req.send().await
+        }
+    }
+    .map_err(|e| AppError::AiError(format!("Connection failed: {e}")))?;
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let status = resp.status();
+    if !status.is_success() {
+        let bytes = resp.bytes().await.unwrap_or_default();
+        let err_msg = extract_error_message_from_body(status, &bytes);
+        return Err(AppError::AiError(err_msg));
+    }
+
+    Ok(AiConnectionTestResult {
+        ok: true,
+        latency_ms,
+        message: format!("Connected ({} ms)", latency_ms),
+    })
 }
 
 fn build_request_body(

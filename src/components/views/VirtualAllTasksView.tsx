@@ -25,6 +25,7 @@ import {
   PrioritySignalIcon,
   StatusRingIcon,
   cycleTaskPriority,
+  formatLocalizedPriority,
   getLocalIsoDate,
   getTaskItemKey,
   isEditingTextElement,
@@ -776,12 +777,34 @@ export function VirtualAllTasksView({
             {copy.views.markDone}
           </button>
 
-          <div className="relative">
+          <div
+            ref={(el) => {
+              if (!priorityMenuOpen || !el) return;
+              const onPointerDown = (ev: PointerEvent) => {
+                if (!el.contains(ev.target as Node)) {
+                  setPriorityMenuOpen(false);
+                }
+              };
+              const onKeyDown = (ev: KeyboardEvent) => {
+                if (ev.key === "Escape") {
+                  ev.preventDefault();
+                  setPriorityMenuOpen(false);
+                }
+              };
+              document.addEventListener("pointerdown", onPointerDown, true);
+              window.addEventListener("keydown", onKeyDown, true);
+              return () => {
+                document.removeEventListener("pointerdown", onPointerDown, true);
+                window.removeEventListener("keydown", onKeyDown, true);
+              };
+            }}
+            className="relative"
+          >
             <button
               type="button"
               onClick={() => setPriorityMenuOpen((prev) => !prev)}
               aria-expanded={priorityMenuOpen}
-              className="rounded-lg border px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
+              className="nyatat-btn rounded-lg border px-2.5 py-1 font-medium hover:bg-[var(--bg-hover)]"
               style={{ borderColor: "var(--border-strong)" }}
             >
               {copy.views.setPriority}
@@ -790,21 +813,28 @@ export function VirtualAllTasksView({
             {priorityMenuOpen && (
               <div
                 role="menu"
-                className="absolute bottom-9 left-0 z-40 flex flex-col gap-0.5 rounded-lg border p-1 shadow-lg"
+                className="nyatat-popover-in absolute bottom-9 left-0 z-40 flex min-w-[172px] flex-col gap-0.5 rounded-xl border p-1.5 shadow-xl"
                 style={{
                   borderColor: "var(--border-strong)",
                   backgroundColor: "var(--bg-elevated)",
                 }}
               >
+                <p
+                  className="px-2 py-1 text-[10px] font-semibold tracking-wider uppercase"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {copy.views.priorityMenuHint}
+                </p>
                 {(["high", "medium", "low", null] as const).map((prio) => (
                   <button
                     key={prio ?? "none"}
                     type="button"
                     role="menuitem"
                     onClick={() => void handleBulkPriority(prio)}
-                    className="rounded px-2.5 py-1 text-left text-xs capitalize hover:bg-[var(--bg-hover)]"
+                    className="nyatat-btn flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-[var(--bg-hover)]"
                   >
-                    {prio ?? copy.editor.priorityNone}
+                    <PrioritySignalIcon priority={prio} size={13} />
+                    <span>{formatLocalizedPriority(prio, copy)}</span>
                   </button>
                 ))}
               </div>

@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { isSafeExternalUrl } from "./sanitize";
 import type {
   AiConfig,
+  AiConnectionTestResult,
   AiProvider,
   AiStreamEvent,
   AppConfigResponse,
@@ -128,6 +129,13 @@ export async function saveNote(
     properties: options.properties ?? null,
     snapshotReason: options.snapshotReason ?? null,
   });
+}
+
+export async function createFolder(
+  parentRelPath: string,
+  folderName: string
+): Promise<string> {
+  return invoke<string>("create_folder", { parentRelPath, folderName });
 }
 
 export async function createNote(
@@ -347,6 +355,22 @@ export async function aiParseSmartInput(
   text: string
 ): Promise<SmartInputPreview[]> {
   return invoke<SmartInputPreview[]>("ai_parse_smart_input", { text });
+}
+
+export async function aiTestConnection(params: {
+  provider: AiProvider;
+  endpointUrl: string;
+  model: string;
+  localOnlyLock: boolean;
+  apiKey?: string | null;
+}): Promise<AiConnectionTestResult> {
+  return invoke<AiConnectionTestResult>("ai_test_connection", {
+    provider: params.provider,
+    endpointUrl: params.endpointUrl,
+    model: params.model,
+    localOnlyLock: params.localOnlyLock,
+    apiKey: params.apiKey ?? null,
+  });
 }
 
 export async function importNotionZip(

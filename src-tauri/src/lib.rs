@@ -268,6 +268,7 @@ pub fn run() {
             let app_cache_root = cache_base.join("nyatat");
             let app_config_root = config_base.join("nyatat");
             let guard = init_tracing(&app_cache_root);
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "Nyatat initialized");
 
             app.manage(LogGuard(std::sync::Mutex::new(guard)));
             app.manage(AppState::new(app_cache_root, app_config_root));
@@ -326,6 +327,7 @@ pub fn run() {
             commands::workspace::export_diagnostics_bundle,
             commands::notes::read_note,
             commands::notes::save_note,
+            commands::notes::create_folder,
             commands::notes::create_note,
             commands::notes::rename_note,
             commands::notes::rename_folder,
@@ -348,6 +350,7 @@ pub fn run() {
             commands::snapshots::import_notion_zip,
             commands::ai::ai_get_config,
             commands::ai::ai_save_config,
+            commands::ai::ai_test_connection,
             commands::ai::ai_stream_inline,
             commands::ai::ai_ask_workspace,
             commands::ai::ai_parse_smart_input,

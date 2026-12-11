@@ -1,8 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   FileText,
   Folder,
+  Search,
   Send,
   Sparkles,
   Trash2,
@@ -15,6 +17,7 @@ import { useAiStore } from "../../stores/aiStore";
 import { useEditorStore } from "../../stores/editorStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { AiConfig, FileTreeNode } from "../../types/ipc";
+import { ToggleSwitch } from "../ui/ToggleSwitch";
 
 export interface AskAIPanelProps {
   isOpen: boolean;
@@ -85,7 +88,10 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
     computeDefaultWorkspaceRag(config)
   );
   const [openPicker, setOpenPicker] = useState<"note" | "folder" | null>(null);
+  const [pickerQuery, setPickerQuery] = useState("");
   const [query, setQuery] = useState("");
+  const pickerContainerRef = useRef<HTMLDivElement>(null);
+  const pickerSearchRef = useRef<HTMLInputElement>(null);
   const [messages, setMessages] = useState<AskMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,6 +119,29 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [isOpen, config, isLoadingConfig, loadConfig]);
+
+  useEffect(() => {
+    if (!openPicker) {
+      setPickerQuery("");
+      return undefined;
+    }
+    const raf = requestAnimationFrame(() => {
+      pickerSearchRef.current?.focus();
+    });
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        pickerContainerRef.current &&
+        !pickerContainerRef.current.contains(event.target as Node)
+      ) {
+        setOpenPicker(null);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, [openPicker]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -144,12 +173,11 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
   );
 
   const activeTab = tabs.find((t) => t.id === activeTabId);
-  const activeNoteRelPath =
-    (activeTab && (activeTab.kind === "note" || activeTab.kind === "today")
-      ? activeTab.relPath
-      : undefined) ??
-    editorActiveRelPath ??
-    null;
+  const activeNoteRelPath = activeTab
+    ? activeTab.kind === "note" || activeTab.kind === "today"
+      ? (activeTab.relPath ?? null)
+      : null
+    : (editorActiveRelPath ?? null);
 
   if (!isOpen) {
     return null;
@@ -164,11 +192,6 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
 
   const removeContextPath = (relPath: string) => {
     setContextRelPaths((prev) => prev.filter((p) => p !== relPath));
-  };
-
-  const handleToggleRag = () => {
-    manualRagOverrideRef.current = true;
-    setUseWorkspaceRag((prev) => !prev);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -269,7 +292,7 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
       role="complementary"
       aria-labelledby={headingId}
       data-testid="ask-ai-panel"
-      className="nyatat-no-print flex h-full w-[380px] max-w-[92vw] shrink-0 flex-col border-l"
+      className="nyatat-drawer-right nyatat-no-print flex h-full w-[380px] max-w-[92vw] shrink-0 flex-col border-l"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-elevated)",
@@ -333,7 +356,7 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
             {copy.askAi.contextLabel}
           </span>
 
-          <div className="relative flex flex-wrap gap-1.5">
+          <div ref={pickerContainerRef} className="relative flex flex-wrap gap-1.5">
             <button
               type="button"
               disabled={
@@ -396,38 +419,84 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
               <div
                 role="listbox"
                 aria-label={copy.askAi.pickNote}
-                className="nyatat-scroll absolute top-8 left-0 z-30 max-h-44 w-full rounded-lg border p-1 shadow-lg"
+                className="nyatat-popover-in absolute top-8 left-0 z-30 flex max-h-56 w-full flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
                 style={{
                   borderColor: "var(--border-strong)",
                   backgroundColor: "var(--bg-elevated)",
                 }}
               >
-                {selectableNotes.length === 0 ? (
-                  <p
-                    className="px-2 py-1.5 text-[11px]"
+                <div
+                  className="mb-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <Search
+                    className="h-3 w-3 shrink-0"
                     style={{ color: "var(--text-secondary)" }}
-                  >
-                    {copy.askAi.noNotesAvailable}
-                  </p>
-                ) : (
-                  selectableNotes.map((note) => (
-                    <button
-                      key={note.relPath}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      onClick={() => addContextPath(note.relPath)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                    >
-                      <FileText
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: "var(--text-secondary)" }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{note.relPath}</span>
-                    </button>
-                  ))
-                )}
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={pickerSearchRef}
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder={copy.askAi.searchNotesPlaceholder}
+                    aria-label={copy.askAi.searchNotesPlaceholder}
+                    className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                </div>
+                <div className="nyatat-scroll min-h-0 flex-1 overflow-y-auto">
+                  {(() => {
+                    const q = pickerQuery.trim().toLowerCase();
+                    const filtered = q
+                      ? selectableNotes.filter((n) =>
+                          n.relPath.toLowerCase().includes(q)
+                        )
+                      : selectableNotes;
+                    if (filtered.length === 0) {
+                      return (
+                        <p
+                          className="px-2 py-1.5 text-[11px]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {copy.askAi.noNotesAvailable}
+                        </p>
+                      );
+                    }
+                    return filtered.map((note) => {
+                      const isAdded = contextRelPaths.includes(note.relPath);
+                      return (
+                        <button
+                          key={note.relPath}
+                          type="button"
+                          role="option"
+                          aria-selected={isAdded}
+                          onClick={() => addContextPath(note.relPath)}
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <FileText
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: "var(--text-secondary)" }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{note.relPath}</span>
+                          </span>
+                          {isAdded && (
+                            <Check
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
               </div>
             )}
 
@@ -435,38 +504,84 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
               <div
                 role="listbox"
                 aria-label={copy.askAi.pickFolder}
-                className="nyatat-scroll absolute top-8 left-0 z-30 max-h-44 w-full rounded-lg border p-1 shadow-lg"
+                className="nyatat-popover-in absolute top-8 left-0 z-30 flex max-h-56 w-full flex-col overflow-hidden rounded-xl border p-1.5 shadow-xl"
                 style={{
                   borderColor: "var(--border-strong)",
                   backgroundColor: "var(--bg-elevated)",
                 }}
               >
-                {selectableFolders.length === 0 ? (
-                  <p
-                    className="px-2 py-1.5 text-[11px]"
+                <div
+                  className="mb-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-canvas)",
+                  }}
+                >
+                  <Search
+                    className="h-3 w-3 shrink-0"
                     style={{ color: "var(--text-secondary)" }}
-                  >
-                    {copy.askAi.noFoldersAvailable}
-                  </p>
-                ) : (
-                  selectableFolders.map((folder) => (
-                    <button
-                      key={folder.relPath}
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      onClick={() => addContextPath(folder.relPath)}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-                    >
-                      <Folder
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: "var(--text-secondary)" }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{folder.relPath}</span>
-                    </button>
-                  ))
-                )}
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={pickerSearchRef}
+                    type="text"
+                    value={pickerQuery}
+                    onChange={(e) => setPickerQuery(e.target.value)}
+                    placeholder={copy.askAi.searchFoldersPlaceholder}
+                    aria-label={copy.askAi.searchFoldersPlaceholder}
+                    className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+                    style={{ color: "var(--text-primary)" }}
+                  />
+                </div>
+                <div className="nyatat-scroll min-h-0 flex-1 overflow-y-auto">
+                  {(() => {
+                    const q = pickerQuery.trim().toLowerCase();
+                    const filtered = q
+                      ? selectableFolders.filter((f) =>
+                          f.relPath.toLowerCase().includes(q)
+                        )
+                      : selectableFolders;
+                    if (filtered.length === 0) {
+                      return (
+                        <p
+                          className="px-2 py-1.5 text-[11px]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {copy.askAi.noFoldersAvailable}
+                        </p>
+                      );
+                    }
+                    return filtered.map((folder) => {
+                      const isAdded = contextRelPaths.includes(folder.relPath);
+                      return (
+                        <button
+                          key={folder.relPath}
+                          type="button"
+                          role="option"
+                          aria-selected={isAdded}
+                          onClick={() => addContextPath(folder.relPath)}
+                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            <Folder
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: "var(--text-secondary)" }}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{folder.relPath}</span>
+                          </span>
+                          {isAdded && (
+                            <Check
+                              className="h-3.5 w-3.5 shrink-0"
+                              style={{ color: "var(--accent)" }}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
               </div>
             )}
           </div>
@@ -529,20 +644,28 @@ export function AskAIPanel({ isOpen, onClose }: AskAIPanelProps) {
             backgroundColor: "var(--bg-sidebar)",
           }}
         >
-          <div className="flex items-start gap-2">
-            <input
-              id={ragCheckboxId}
-              type="checkbox"
-              checked={useWorkspaceRag}
-              onChange={handleToggleRag}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-            />
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5">
+              <ToggleSwitch
+                id={ragCheckboxId}
+                checked={useWorkspaceRag}
+                onChange={(nextChecked) => {
+                  manualRagOverrideRef.current = true;
+                  setUseWorkspaceRag(nextChecked);
+                }}
+              />
+            </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <label
                 htmlFor={ragCheckboxId}
-                className="block cursor-pointer text-xs font-medium"
+                className="flex cursor-pointer items-center gap-1.5 text-xs font-medium"
               >
-                {copy.askAi.ragToggleLabel}
+                <Search
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: "var(--accent)" }}
+                  aria-hidden="true"
+                />
+                <span>{copy.askAi.ragToggleLabel}</span>
               </label>
               <p
                 className="text-[11px] leading-snug"

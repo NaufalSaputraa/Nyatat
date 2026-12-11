@@ -26,7 +26,13 @@ import {
 } from "../../lib/tauri";
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
-import type { Priority, SmartInputKind, SmartInputPreview } from "../../types/ipc";
+import type {
+  FileTreeNode,
+  Priority,
+  SmartInputKind,
+  SmartInputPreview,
+} from "../../types/ipc";
+import { DateTimePicker } from "../ui/DateTimePicker";
 
 export interface SmartInputModalProps {
   isOpen: boolean;
@@ -46,6 +52,21 @@ interface Tier2ItemState {
 
 const PRIORITY_CYCLE: Array<Priority | null> = ["high", "medium", "low", null];
 const QUICK_FOLDERS = ["Tasks", "Inbox", "Daily"] as const;
+
+function collectWorkspaceFolders(
+  nodes: FileTreeNode[],
+  acc: string[] = []
+): string[] {
+  for (const node of nodes) {
+    if (node.isDir && node.relPath) {
+      acc.push(node.relPath);
+      if (node.children) {
+        collectWorkspaceFolders(node.children, acc);
+      }
+    }
+  }
+  return acc;
+}
 
 interface KindChipGroupProps {
   activeKind: SmartInputKind;
@@ -107,6 +128,7 @@ function KindChipGroup({ activeKind, onSelectKind, labels }: KindChipGroupProps)
 interface FolderEditorProps {
   value: string;
   label: string;
+  suggestions?: string[];
   className?: string;
   onChange: (next: string) => void;
   onCommit: (next: string) => void;
@@ -115,13 +137,30 @@ interface FolderEditorProps {
 function FolderEditor({
   value,
   label,
+  suggestions = [],
   className = "",
   onChange,
   onCommit,
 }: FolderEditorProps) {
+  const allFolders: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of [...QUICK_FOLDERS, ...suggestions]) {
+    const norm = candidate.trim().toLowerCase();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    allFolders.push(candidate);
+  }
+  const q = value.trim().toLowerCase();
+  const isExactPreset = allFolders.some((f) => f.toLowerCase() === q);
+  const matching =
+    q && !isExactPreset
+      ? allFolders.filter((f) => f.toLowerCase().includes(q))
+      : allFolders;
+  const visibleFolders = (matching.length > 0 ? matching : allFolders).slice(0, 6);
+
   return (
     <div
-      className={`flex flex-wrap items-center gap-1.5 rounded-md border p-2 text-xs ${className}`}
+      className={`nyatat-popover-in flex flex-wrap items-center gap-1.5 rounded-md border p-2 text-xs ${className}`}
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-card)",
@@ -138,24 +177,31 @@ function FolderEditor({
           }
         }}
         aria-label={label}
-        className="min-w-[120px] flex-1 rounded border px-2 py-0.5 text-xs"
+        className="min-w-[120px] flex-1 rounded border px-2 py-1 text-xs outline-none focus-visible:border-[var(--accent)]"
         style={{
           borderColor: "var(--border-strong)",
           backgroundColor: "var(--bg-canvas)",
           color: "var(--text-primary)",
         }}
       />
-      {QUICK_FOLDERS.map((folder) => (
-        <button
-          key={folder}
-          type="button"
-          onClick={() => onCommit(folder)}
-          className="rounded border px-2 py-0.5 text-xs hover:bg-[var(--bg-hover)]"
-          style={{ borderColor: "var(--border-subtle)" }}
-        >
-          {folder}
-        </button>
-      ))}
+      {visibleFolders.map((folder) => {
+        const isCurrent = folder.toLowerCase() === q;
+        return (
+          <button
+            key={folder}
+            type="button"
+            onClick={() => onCommit(folder)}
+            className="nyatat-btn rounded border px-2 py-0.5 text-xs hover:bg-[var(--bg-hover)]"
+            style={{
+              borderColor: isCurrent ? "var(--accent)" : "var(--border-subtle)",
+              backgroundColor: isCurrent ? "var(--accent-soft)" : "transparent",
+              color: isCurrent ? "var(--accent)" : "var(--text-primary)",
+            }}
+          >
+            {folder}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -446,7 +492,7 @@ export function SmartInputModal({
       className={
         embedded
           ? "flex min-h-screen w-full flex-col"
-          : "w-full max-w-xl rounded-xl border shadow-2xl"
+          : "nyatat-modal-surface w-full max-w-xl rounded-xl border shadow-2xl"
       }
       style={{
         borderColor: embedded ? undefined : "var(--border-strong)",
@@ -743,12 +789,17 @@ export function SmartInputModal({
                 {/* Date / Reminder chip */}
                 <button
                   type="button"
-                  onClick={() => setEditingDate((prev) => !prev)}
+                  onClick={() => {
+                    setEditingFolder(false);
+                    setEditingDate((prev) => !prev);
+                  }}
                   aria-expanded={editingDate}
                   aria-label={`${copy.smartInput.dueDateLabel}: ${dateSummary}`}
                   className="tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                   style={{
-                    borderColor: "var(--border-strong)",
+                    borderColor: editingDate
+                      ? "var(--accent)"
+                      : "var(--border-strong)",
                     backgroundColor: "var(--bg-card)",
                     color:
                       preview.dueDate || preview.reminderAt
@@ -786,6 +837,7 @@ export function SmartInputModal({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingDate(false);
                     setFolderDraft(preview.targetFolder);
                     setEditingFolder((prev) => !prev);
                   }}
@@ -793,7 +845,9 @@ export function SmartInputModal({
                   aria-label={`${copy.smartInput.folderLabel}: ${preview.targetFolder}`}
                   className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                   style={{
-                    borderColor: "var(--border-strong)",
+                    borderColor: editingFolder
+                      ? "var(--accent)"
+                      : "var(--border-strong)",
                     backgroundColor: "var(--bg-card)",
                     color: "var(--text-primary)",
                   }}
@@ -805,42 +859,40 @@ export function SmartInputModal({
 
               {editingDate && (
                 <div
-                  className="flex flex-wrap items-center gap-2 rounded-md border p-2 text-xs"
+                  className="nyatat-popover-in flex flex-wrap items-center gap-2 rounded-md border p-2 text-xs"
                   style={{
                     borderColor: "var(--border-subtle)",
                     backgroundColor: "var(--bg-card)",
                   }}
                 >
-                  <label className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5">
                     <span style={{ color: "var(--text-secondary)" }}>
                       {copy.smartInput.dueDateLabel}
                     </span>
-                    <input
-                      type="date"
+                    <DateTimePicker
+                      ariaLabel={copy.smartInput.dueDateLabel}
+                      mode="date"
+                      compact
+                      language={language}
                       value={preview.dueDate ?? ""}
-                      onChange={(e) => {
-                        const val = e.target.value || null;
+                      onChange={(val) =>
                         setPreview((prev) =>
-                          prev ? { ...prev, dueDate: val } : prev
-                        );
-                      }}
-                      className="rounded border px-1.5 py-0.5 text-xs"
-                      style={{
-                        borderColor: "var(--border-strong)",
-                        backgroundColor: "var(--bg-canvas)",
-                        color: "var(--text-primary)",
-                      }}
+                          prev ? { ...prev, dueDate: val || null } : prev
+                        )
+                      }
                     />
-                  </label>
-                  <label className="flex items-center gap-1.5">
+                  </div>
+                  <div className="flex items-center gap-1.5">
                     <span style={{ color: "var(--text-secondary)" }}>
                       {copy.smartInput.reminderAtLabel}
                     </span>
-                    <input
-                      type="datetime-local"
+                    <DateTimePicker
+                      ariaLabel={copy.smartInput.reminderAtLabel}
+                      mode="datetime"
+                      compact
+                      language={language}
                       value={toLocalDatetimeInputValue(preview.reminderAt)}
-                      onChange={(e) => {
-                        const raw = e.target.value;
+                      onChange={(raw) => {
                         if (!raw.trim()) {
                           setPreview((prev) =>
                             prev ? { ...prev, reminderAt: null } : prev
@@ -861,14 +913,8 @@ export function SmartInputModal({
                             : prev
                         );
                       }}
-                      className="rounded border px-1.5 py-0.5 text-xs"
-                      style={{
-                        borderColor: "var(--border-strong)",
-                        backgroundColor: "var(--bg-canvas)",
-                        color: "var(--text-primary)",
-                      }}
                     />
-                  </label>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -889,6 +935,9 @@ export function SmartInputModal({
                 <FolderEditor
                   value={folderDraft}
                   label={copy.smartInput.folderLabel}
+                  suggestions={collectWorkspaceFolders(
+                    useWorkspaceStore.getState().tree
+                  )}
                   onChange={setFolderDraft}
                   onCommit={commitFolderDraft}
                 />
@@ -987,7 +1036,7 @@ export function SmartInputModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh]"
+      className="nyatat-modal-backdrop nyatat-backdrop-blur fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();

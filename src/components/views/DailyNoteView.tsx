@@ -181,7 +181,10 @@ export function DailyNoteView({ date }: DailyNoteViewProps) {
 
       <div className="min-h-0 flex-1">
         {session?.document ? (
-          <TiptapEditor relPath={session.document.relPath} />
+          <TiptapEditor
+            key={`daily-${session.document.relPath}`}
+            relPath={session.document.relPath}
+          />
         ) : loading ? (
           <div className="mx-auto flex w-full max-w-[700px] px-6 py-6">
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>

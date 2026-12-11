@@ -179,7 +179,7 @@ export function ExternalConflictBanner({ relPath }: ExternalConflictBannerProps)
     <div
       role="alert"
       data-testid="external-conflict-banner"
-      className="flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs"
+      className="nyatat-toast-in flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs"
       style={{
         borderColor: "var(--danger)",
         backgroundColor: "var(--bg-card)",

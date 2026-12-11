@@ -71,7 +71,7 @@ export function WikiLinkAutocomplete({
       role="listbox"
       aria-label={ariaLabel}
       data-testid="wikilink-autocomplete"
-      className="nyatat-scroll fixed z-30 max-h-64 w-72 overflow-y-auto rounded-lg border p-1 shadow-lg"
+      className="nyatat-popover-in nyatat-scroll fixed z-30 max-h-64 w-72 overflow-y-auto rounded-lg border p-1 shadow-lg"
       style={{
         top: `${position.top}px`,
         left: `${position.left}px`,

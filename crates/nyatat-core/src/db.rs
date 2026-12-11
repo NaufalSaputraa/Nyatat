@@ -508,7 +508,7 @@ fn page_task_from_row(
     let status = status_opt.unwrap_or_default();
     let is_done = !status.is_empty() && is_status_done(&status);
     let priority = parse_priority_str(extract_frontmatter_string(&fm, &["priority"]).as_deref());
-    let due_date = extract_frontmatter_string(&fm, &["due_date", "dueDate"]);
+    let due_date = extract_frontmatter_string(&fm, &["due_date", "dueDate", "due"]);
     let tags = extract_frontmatter_tags(&fm);
 
     let item = TaskItem {
@@ -970,10 +970,11 @@ impl IndexDb {
                 .prepare(
                     "SELECT p.id, p.rel_path, p.title, p.frontmatter_json, p.reminder_at, p.content_hash
                      FROM pages p
-                     WHERE EXISTS (
-                         SELECT 1 FROM page_properties pp
-                         WHERE pp.page_id = p.id AND lower(pp.prop_key) = 'status'
-                     )
+                     WHERE lower(p.rel_path) NOT LIKE 'templates/%'
+                       AND EXISTS (
+                           SELECT 1 FROM page_properties pp
+                           WHERE pp.page_id = p.id AND lower(pp.prop_key) = 'status'
+                       )
                      ORDER BY lower(p.title) ASC, p.rel_path ASC",
                 )
                 .map_err(map_db_err)?;
@@ -1014,6 +1015,7 @@ impl IndexDb {
                             t.is_done, t.due_date, t.reminder_at, t.priority, p.content_hash
                      FROM page_tasks t
                      JOIN pages p ON p.id = t.page_id
+                     WHERE lower(p.rel_path) NOT LIKE 'templates/%'
                      ORDER BY p.rel_path ASC, t.line_index ASC",
                 )
                 .map_err(map_db_err)?;
@@ -1751,6 +1753,39 @@ mod tests {
             .unwrap();
         assert!(finished.is_done);
         assert_eq!(finished.line_index, Some(4));
+
+        // Page with `due:` alias and template tasks under Templates/
+        let due_alias = "---\ntitle: Alias Due\nstatus: todo\ndue: 2026-12-01\n---\nBody\n";
+        let parsed_alias = parse_note_content("Projects/AliasDue.md", due_alias);
+        db.upsert_page(
+            "Projects/AliasDue.md",
+            1003,
+            due_alias.len() as i64,
+            &sha256_hex(due_alias),
+            &parsed_alias,
+            false,
+        )
+        .unwrap();
+
+        let tpl = "---\ntitle: Meeting Template\nstatus: To Do\n---\n- [ ] Template checklist item\n";
+        let parsed_tpl = parse_note_content("Templates/Meeting.md", tpl);
+        db.upsert_page(
+            "Templates/Meeting.md",
+            1004,
+            tpl.len() as i64,
+            &sha256_hex(tpl),
+            &parsed_tpl,
+            false,
+        )
+        .unwrap();
+
+        let refreshed_tasks = db.list_all_tasks().unwrap();
+        let alias_task = refreshed_tasks
+            .iter()
+            .find(|t| t.rel_path == "Projects/AliasDue.md")
+            .unwrap();
+        assert_eq!(alias_task.due_date.as_deref(), Some("2026-12-01"));
+        assert!(!refreshed_tasks.iter().any(|t| t.rel_path.starts_with("Templates/")));
     }
 
     #[test]

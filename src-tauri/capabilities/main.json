@@ -8,6 +8,7 @@
     "core:window:allow-hide",
     "core:window:allow-close",
     "core:window:allow-destroy",
+    "core:window:allow-set-theme",
     "dialog:default",
     "notification:default",
     "opener:default",
@@ -23,6 +24,7 @@
     "allow-export-diagnostics-bundle",
     "allow-read-note",
     "allow-save-note",
+    "allow-create-folder",
     "allow-create-note",
     "allow-rename-note",
     "allow-rename-folder",
@@ -45,6 +47,7 @@
     "allow-import-notion-zip",
     "allow-ai-get-config",
     "allow-ai-save-config",
+    "allow-ai-test-connection",
     "allow-ai-stream-inline",
     "allow-ai-ask-workspace",
     "allow-ai-parse-smart-input"

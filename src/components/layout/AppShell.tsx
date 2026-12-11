@@ -215,7 +215,7 @@ export function AppShell({
           </div>
         );
       }
-      return <TiptapEditor relPath={doc.relPath} />;
+      return <TiptapEditor key={`main-${doc.relPath}`} relPath={doc.relPath} />;
     }
 
     if (tab.kind === "folder") {
@@ -238,10 +238,29 @@ export function AppShell({
         color: "var(--text-primary)",
       }}
     >
-      {workspaceInfo && !sidebarCollapsed && (
-        <ErrorBoundary label="Sidebar">
-          <Sidebar />
-        </ErrorBoundary>
+      {workspaceInfo && (
+        <div
+          className="nyatat-sidebar-shell nyatat-no-print h-full shrink-0 overflow-hidden border-r"
+          data-collapsed={sidebarCollapsed ? "true" : "false"}
+          aria-hidden={sidebarCollapsed}
+          style={{ borderColor: "var(--border-subtle)" }}
+        >
+          <div className="nyatat-sidebar-inner h-full">
+            <ErrorBoundary label="Sidebar">
+              <Sidebar
+                onOpenAiSettings={onOpenAiSettings}
+                onOpenNotionImport={() => {
+                  setDiagnosticsOpen(false);
+                  setNotionImportOpen(true);
+                }}
+                onOpenDiagnostics={() => {
+                  setNotionImportOpen(false);
+                  setDiagnosticsOpen(true);
+                }}
+              />
+            </ErrorBoundary>
+          </div>
+        </div>
       )}
 
       <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -265,7 +284,7 @@ export function AppShell({
           <div
             role="status"
             aria-live="polite"
-            className="nyatat-no-print flex items-center justify-between gap-2 border-b px-4 py-2 text-xs"
+            className="nyatat-toast-in nyatat-no-print flex items-center justify-between gap-2 border-b px-4 py-2 text-xs"
             style={{
               borderColor: "var(--border-subtle)",
               backgroundColor: "var(--accent-soft)",
@@ -407,9 +426,13 @@ export function AppShell({
                   </button>
                 </div>
               ) : renderMainTab ? (
-                renderMainTab(activeTab)
+                <div key={activeTab.id} className="nyatat-panel-enter h-full min-h-0">
+                  {renderMainTab(activeTab)}
+                </div>
               ) : (
-                renderDefaultTab(activeTab)
+                <div key={activeTab.id} className="nyatat-panel-enter h-full min-h-0">
+                  {renderDefaultTab(activeTab)}
+                </div>
               )}
             </main>
           </ErrorBoundary>
@@ -420,7 +443,7 @@ export function AppShell({
                 role="region"
                 aria-label={`${copy.splitView.paneLabel}: ${splitSession?.document.title || splitPanePath}`}
                 data-testid="split-editor-pane"
-                className="nyatat-no-print flex min-h-0 min-w-0 flex-1 flex-col border-l"
+                className="nyatat-drawer-right nyatat-no-print flex min-h-0 min-w-0 flex-1 flex-col border-l"
                 style={{
                   borderColor: "var(--border-subtle)",
                   backgroundColor: "var(--bg-canvas)",
@@ -486,33 +509,41 @@ export function AppShell({
           <div
             role="status"
             aria-live="polite"
-            className="nyatat-no-print absolute right-4 bottom-4 z-20 flex items-center gap-3 rounded-lg border px-3.5 py-2 text-xs shadow-lg"
+            className="nyatat-toast-in nyatat-no-print absolute right-4 bottom-4 z-20 flex flex-col overflow-hidden rounded-lg border text-xs shadow-lg"
             style={{
               borderColor: "var(--border-strong)",
               backgroundColor: "var(--bg-elevated)",
               color: "var(--text-primary)",
             }}
           >
-            <span className="max-w-[240px] truncate font-medium">
-              {activeToast.message}
-            </span>
-            <button
-              type="button"
-              onClick={() => void undoLastAction()}
-              className="font-semibold hover:underline"
-              style={{ color: "var(--accent)" }}
-            >
-              {copy.status.undo}
-            </button>
-            <button
-              type="button"
-              onClick={dismissToast}
-              aria-label={copy.status.dismiss}
-              className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-3 px-3.5 py-2">
+              <span className="max-w-[240px] truncate font-medium">
+                {activeToast.message}
+              </span>
+              <button
+                type="button"
+                onClick={() => void undoLastAction()}
+                className="font-semibold hover:underline"
+                style={{ color: "var(--accent)" }}
+              >
+                {copy.status.undo}
+              </button>
+              <button
+                type="button"
+                onClick={dismissToast}
+                aria-label={copy.status.dismiss}
+                className="rounded p-0.5 hover:bg-[var(--bg-hover)]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+            <div
+              key={activeToast.id}
+              aria-hidden="true"
+              className="nyatat-toast-progress h-[2px] w-full"
+              style={{ backgroundColor: "var(--accent)" }}
+            />
           </div>
         )}
       </div>

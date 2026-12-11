@@ -8,6 +8,8 @@ import {
   DEFAULT_KANBAN_COLUMNS,
   PrioritySignalIcon,
   StatusRingIcon,
+  formatLocalizedPriority,
+  formatLocalizedStatus,
   getLocalIsoDate,
   getTaskItemKey,
   normalizeDateKey,
@@ -67,34 +69,35 @@ export function VirtualTableView({
   return (
     <div
       data-testid="virtual-table-view"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border"
+      className="nyatat-scroll flex min-h-0 flex-1 flex-col overflow-x-auto overflow-y-hidden rounded-xl border"
       style={{
         borderColor: "var(--border-subtle)",
         backgroundColor: "var(--bg-card)",
       }}
     >
-      <div
-        role="row"
-        className="grid shrink-0 grid-cols-[minmax(0,1fr)_130px_100px_112px_160px] items-center gap-3 border-b px-4 py-2 text-[11px] font-semibold tracking-wider uppercase"
-        style={{
-          borderColor: "var(--border-subtle)",
-          backgroundColor: "var(--bg-sidebar)",
-          color: "var(--text-secondary)",
-        }}
-      >
-        <span>{copy.views.colTitle}</span>
-        <span>{copy.views.colStatus}</span>
-        <span>{copy.views.colPriority}</span>
-        <span>{copy.views.colDueDate}</span>
-        <span>{copy.views.colTags}</span>
-      </div>
+      <div className="flex min-h-0 min-w-[660px] flex-1 flex-col">
+        <div
+          role="row"
+          className="grid shrink-0 grid-cols-[minmax(180px,1fr)_136px_108px_112px_156px] items-center gap-3 border-b px-4 py-2 text-[11px] font-semibold tracking-wider uppercase"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-sidebar)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span>{copy.views.colTitle}</span>
+          <span>{copy.views.colStatus}</span>
+          <span>{copy.views.colPriority}</span>
+          <span>{copy.views.colDueDate}</span>
+          <span>{copy.views.colTags}</span>
+        </div>
 
-      <div
-        ref={parentRef}
-        role="table"
-        aria-label={copy.views.table}
-        className="nyatat-scroll min-h-0 flex-1 overflow-y-auto"
-      >
+        <div
+          ref={parentRef}
+          role="table"
+          aria-label={copy.views.table}
+          className="nyatat-scroll min-h-0 flex-1 overflow-y-auto"
+        >
         <div
           style={{
             height: `${virtualizer.getTotalSize()}px`,
@@ -122,7 +125,7 @@ export function VirtualTableView({
                   transform: `translateY(${virtualRow.start}px)`,
                   borderColor: "var(--border-subtle)",
                 }}
-                className="grid grid-cols-[minmax(0,1fr)_130px_100px_112px_160px] items-center gap-3 border-b px-4 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                className="grid grid-cols-[minmax(180px,1fr)_136px_108px_112px_156px] items-center gap-3 border-b px-4 text-xs transition-colors hover:bg-[var(--bg-hover)]"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <button
@@ -163,17 +166,17 @@ export function VirtualTableView({
                     className="truncate"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    {item.status || copy.views.noStatus}
+                    {formatLocalizedStatus(item.status, copy, kanbanColumns)}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-1.5">
                   <PrioritySignalIcon priority={item.priority} />
                   <span
-                    className="capitalize"
+                    className="truncate"
                     style={{ color: "var(--text-secondary)" }}
                   >
-                    {item.priority ?? "—"}
+                    {item.priority ? formatLocalizedPriority(item.priority, copy) : "—"}
                   </span>
                 </div>
 
@@ -213,6 +216,7 @@ export function VirtualTableView({
             );
           })}
         </div>
+      </div>
       </div>
     </div>
   );

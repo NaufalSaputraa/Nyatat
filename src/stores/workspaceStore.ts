@@ -1,11 +1,16 @@
 import { create } from "zustand";
 import {
+  createFolder,
   createNote,
+  deleteFolder,
+  deleteNote,
   formatAppError,
   getAppConfig,
   getWorkspaceTree,
+  isTauriRuntime,
   openDailyNote,
   openWorkspace,
+  renameFolder,
   saveNote,
   saveWorkspaceConfig,
 } from "../lib/tauri";
@@ -88,6 +93,10 @@ interface WorkspaceState {
   cycleTheme: () => Promise<void>;
   setLanguage: (lang: LanguageCode) => void;
   createAndOpenNote: (folderRelPath: string, title: string, templateRelPath?: string | null) => Promise<NoteDocument>;
+  createFolderAndRefresh: (parentRelPath: string, folderName: string) => Promise<string>;
+  deleteNoteAndCleanup: (relPath: string) => Promise<void>;
+  renameFolderAndRefresh: (oldRelPath: string, newRelPath: string) => Promise<void>;
+  deleteFolderAndCleanup: (relPath: string) => Promise<void>;
   handleNoteRenamed: (oldRelPath: string, newRelPath: string, newTitle?: string) => void;
   reset: () => void;
 }
@@ -118,6 +127,20 @@ function resolveSystemTheme(): "light" | "dark" {
 
 const THEME_STORAGE_KEY = "nyatat:theme";
 const LANG_STORAGE_KEY = "nyatat:lang";
+let themeTransitionTimer: number | null = null;
+
+function readPersistedTheme(): ThemeMode | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === "light" || raw === "dark" || raw === "system") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
+  return null;
+}
 
 function persistPreference(key: string, value: string): void {
   try {
@@ -129,12 +152,27 @@ function persistPreference(key: string, value: string): void {
   }
 }
 
-export function applyThemeToDocument(theme: ThemeMode): void {
+export function applyThemeToDocument(theme: ThemeMode, animate = false): void {
   if (typeof document === "undefined") {
     return;
   }
   const resolved = theme === "system" ? resolveSystemTheme() : theme;
+  if (animate) {
+    document.documentElement.classList.add("nyatat-theme-transitioning");
+    if (themeTransitionTimer !== null) {
+      window.clearTimeout(themeTransitionTimer);
+    }
+    themeTransitionTimer = window.setTimeout(() => {
+      document.documentElement.classList.remove("nyatat-theme-transitioning");
+      themeTransitionTimer = null;
+    }, 220);
+  }
   document.documentElement.dataset.theme = resolved;
+  if (isTauriRuntime()) {
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(resolved))
+      .catch(() => undefined);
+  }
 }
 
 function makeTabId(entry: NavHistoryEntry): string {
@@ -322,7 +360,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       try {
         const cfg = await getAppConfig();
         const lang: LanguageCode = cfg.language === "en" ? "en" : "id";
-        const themeRaw = cfg.workspaceConfig?.theme;
+        const globalTheme = readPersistedTheme();
+        const themeRaw = globalTheme ?? cfg.workspaceConfig?.theme;
         const theme: ThemeMode =
           themeRaw === "dark" || themeRaw === "system" ? themeRaw : "light";
         applyThemeToDocument(theme);
@@ -360,9 +399,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           return info;
         }
         const wsCfg = cfg.workspaceConfig;
+        const globalTheme = readPersistedTheme();
+        const themeRaw = globalTheme ?? wsCfg?.theme;
         const theme: ThemeMode =
-          wsCfg?.theme === "dark" || wsCfg?.theme === "system"
-            ? wsCfg.theme
+          themeRaw === "dark" || themeRaw === "system"
+            ? themeRaw
             : "light";
         applyThemeToDocument(theme);
         persistPreference(THEME_STORAGE_KEY, theme);
@@ -707,7 +748,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     },
 
     setTheme: async (theme) => {
-      applyThemeToDocument(theme);
+      applyThemeToDocument(theme, true);
       persistPreference(THEME_STORAGE_KEY, theme);
       set({ theme });
       if (get().workspaceInfo) {
@@ -747,6 +788,100 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         true
       );
       return doc;
+    },
+
+    createFolderAndRefresh: async (parentRelPath, folderName) => {
+      const createdRelPath = await createFolder(parentRelPath, folderName);
+      set((state) => ({
+        expandedFolders: {
+          ...state.expandedFolders,
+          ...(parentRelPath ? { [parentRelPath]: true } : {}),
+          [createdRelPath]: true,
+        },
+      }));
+      await get().refreshTree().catch(() => undefined);
+      return createdRelPath;
+    },
+
+    deleteNoteAndCleanup: async (relPath) => {
+      await deleteNote(relPath);
+      useEditorStore.getState().handleExternalFileDeleted(relPath);
+      set((state) => {
+        const nextTabs = state.tabs.filter((t) => t.relPath !== relPath);
+        const nextActive =
+          state.activeTabId && !nextTabs.some((t) => t.id === state.activeTabId)
+            ? (nextTabs[nextTabs.length - 1]?.id ?? null)
+            : state.activeTabId;
+        return {
+          tabs: nextTabs,
+          activeTabId: nextActive,
+          pinnedPaths: state.pinnedPaths.filter((p) => p !== relPath),
+          sidePeekRelPath: state.sidePeekRelPath === relPath ? null : state.sidePeekRelPath,
+          splitPanePath: state.splitPanePath === relPath ? null : state.splitPanePath,
+        };
+      });
+      await get().refreshTree().catch(() => undefined);
+      void useTaskStore.getState().loadAllTasks().catch(() => undefined);
+    },
+
+    renameFolderAndRefresh: async (oldRelPath, newRelPath) => {
+      const res = await renameFolder(oldRelPath, newRelPath);
+      const updatedRel = res.newRelPath;
+      const oldPrefix = `${oldRelPath}/`;
+      set((state) => ({
+        tabs: state.tabs.map((tab) => {
+          if (tab.kind === "folder" && tab.relPath === oldRelPath) {
+            return {
+              ...tab,
+              id: `folder:${updatedRel}`,
+              relPath: updatedRel,
+              title: updatedRel.split("/").pop() || updatedRel,
+            };
+          }
+          if (tab.relPath && tab.relPath.startsWith(oldPrefix)) {
+            const nextRel = `${updatedRel}/${tab.relPath.slice(oldPrefix.length)}`;
+            return {
+              ...tab,
+              id: tab.kind === "note" ? `note:${nextRel}` : tab.id,
+              relPath: nextRel,
+            };
+          }
+          return tab;
+        }),
+        expandedFolders: {
+          ...state.expandedFolders,
+          [updatedRel]: true,
+        },
+      }));
+      await get().refreshTree().catch(() => undefined);
+      void useTaskStore.getState().loadAllTasks().catch(() => undefined);
+    },
+
+    deleteFolderAndCleanup: async (relPath) => {
+      await deleteFolder(relPath);
+      const prefix = `${relPath}/`;
+      set((state) => {
+        const nextTabs = state.tabs.filter(
+          (t) => t.relPath !== relPath && !t.relPath?.startsWith(prefix)
+        );
+        const nextActive =
+          state.activeTabId && !nextTabs.some((t) => t.id === state.activeTabId)
+            ? (nextTabs[nextTabs.length - 1]?.id ?? null)
+            : state.activeTabId;
+        return {
+          tabs: nextTabs,
+          activeTabId: nextActive,
+          pinnedPaths: state.pinnedPaths.filter((p) => !p.startsWith(prefix)),
+          sidePeekRelPath: state.sidePeekRelPath?.startsWith(prefix)
+            ? null
+            : state.sidePeekRelPath,
+          splitPanePath: state.splitPanePath?.startsWith(prefix)
+            ? null
+            : state.splitPanePath,
+        };
+      });
+      await get().refreshTree().catch(() => undefined);
+      void useTaskStore.getState().loadAllTasks().catch(() => undefined);
     },
 
     handleNoteRenamed: (oldRelPath, newRelPath, newTitle) => {

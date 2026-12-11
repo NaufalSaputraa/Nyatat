@@ -99,7 +99,7 @@ export function NotionImportModal({ isOpen, onClose }: NotionImportModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
+      className="nyatat-modal-backdrop nyatat-backdrop-blur fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[10vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -111,7 +111,7 @@ export function NotionImportModal({ isOpen, onClose }: NotionImportModalProps) {
         aria-modal="true"
         aria-labelledby={headingId}
         data-testid="notion-import-modal"
-        className="w-full max-w-lg rounded-xl border shadow-2xl"
+        className="nyatat-modal-surface w-full max-w-lg rounded-xl border shadow-2xl"
         style={{
           borderColor: "var(--border-strong)",
           backgroundColor: "var(--bg-elevated)",

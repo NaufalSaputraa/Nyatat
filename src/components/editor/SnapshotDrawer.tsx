@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, History, RotateCcw, X } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
@@ -235,9 +236,9 @@ export function SnapshotDrawer({
     }
   };
 
-  return (
+  const drawerContent = (
     <div
-      className="nyatat-no-print fixed inset-0 z-50 flex justify-end bg-black/35"
+      className="nyatat-modal-backdrop nyatat-backdrop-blur nyatat-no-print fixed inset-0 z-50 flex justify-end bg-black/35"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -249,7 +250,7 @@ export function SnapshotDrawer({
         aria-modal="true"
         aria-labelledby={headingId}
         data-testid="snapshot-drawer"
-        className="flex h-full w-[440px] max-w-[92vw] shrink-0 flex-col border-l"
+        className="nyatat-drawer-right flex h-full w-[440px] max-w-[92vw] shrink-0 flex-col border-l"
         style={{
           borderColor: "var(--border-subtle)",
           backgroundColor: "var(--bg-elevated)",
@@ -504,4 +505,8 @@ export function SnapshotDrawer({
       </aside>
     </div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(drawerContent, document.body)
+    : drawerContent;
 }

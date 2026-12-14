@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Activity,
+  Bookmark,
   CalendarDays,
   CheckSquare,
   FileArchive,
   FolderPlus,
   FolderSync,
+  GitBranch,
+  Hash,
   Monitor,
   Moon,
   Network,
@@ -13,11 +16,14 @@ import {
   Plus,
   Settings,
   Sun,
+  X,
 } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { pickWorkspaceDirectory } from "../../lib/tauri";
+import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
+import type { Priority } from "../../types/ipc";
 import { MiniCalendar } from "./MiniCalendar";
 import { VirtualFileTree } from "./VirtualFileTree";
 import { Tooltip } from "../ui/Tooltip";
@@ -26,16 +32,19 @@ interface SidebarProps {
   onOpenAiSettings?: () => void;
   onOpenNotionImport?: () => void;
   onOpenDiagnostics?: () => void;
+  onOpenGitSync?: () => void;
 }
 
 export function Sidebar({
   onOpenAiSettings,
   onOpenNotionImport,
   onOpenDiagnostics,
+  onOpenGitSync,
 }: SidebarProps = {}) {
   const {
     workspaceInfo,
     pinnedPaths,
+    savedViews,
     isIndexing,
     indexProgress,
     language,
@@ -48,11 +57,28 @@ export function Sidebar({
     openGraphTab,
     openNoteTab,
     moveTreeNode,
+    openFilteredTasksView,
+    deleteSavedView,
     createAndOpenNote,
     createFolderAndRefresh,
     cycleTheme,
     setLanguage,
   } = useWorkspaceStore();
+
+  const tasks = useTaskStore((s) => s.tasks);
+  const topTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of tasks) {
+      for (const raw of item.tags) {
+        const tag = raw.trim();
+        if (!tag) continue;
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 8);
+  }, [tasks]);
 
   const copy = language === "id" ? id : en;
   const activeTab = tabs.find((t) => t.id === activeTabId);
@@ -292,6 +318,89 @@ export function Sidebar({
         </div>
       )}
 
+      {savedViews.length > 0 && (
+        <div className="px-2 pb-2" data-testid="sidebar-saved-views">
+          <p
+            className="px-2 pb-1 text-[11px] font-semibold tracking-wider uppercase"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {copy.sidebar.savedViews}
+          </p>
+          <div className="flex flex-col gap-0.5">
+            {savedViews.map((view) => (
+              <div
+                key={view.id}
+                className="group flex items-center justify-between gap-1 rounded-md px-2 py-1 text-[13px] transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    openFilteredTasksView({
+                      query: view.query,
+                      priority: (view.priority || "all") as Priority | "all",
+                      tag: view.tag,
+                    })
+                  }
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[var(--text-primary)]"
+                >
+                  <Bookmark
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: "var(--accent)" }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate font-medium">{view.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void deleteSavedView(view.id)}
+                  aria-label={`${copy.views.deleteSavedView}: ${view.name}`}
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-[var(--bg-active)] group-hover:opacity-80"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {topTags.length > 0 && (
+        <div className="px-2 pb-2" data-testid="sidebar-tags">
+          <p
+            className="px-2 pb-1 text-[11px] font-semibold tracking-wider uppercase"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {copy.sidebar.tags}
+          </p>
+          <div className="flex flex-wrap gap-1 px-1.5">
+            {topTags.map(([tag, count]) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() =>
+                  openFilteredTasksView({
+                    query: "",
+                    priority: "all",
+                    tag,
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors hover:border-[var(--accent)] hover:text-[var(--text-primary)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-canvas)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <Hash className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                <span>{tag}</span>
+                <span className="tabular-nums opacity-65">{count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col pt-1">
         <div
           onDragOver={(e) => {
@@ -458,6 +567,25 @@ export function Sidebar({
         </div>
 
         <div className="flex items-center gap-0.5">
+          {onOpenGitSync && (
+            <Tooltip
+              label={copy.sidebar.gitSync}
+              description={copy.sidebar.gitSyncDesc}
+              align="end"
+              side="top"
+            >
+              <button
+                type="button"
+                onClick={onOpenGitSync}
+                aria-label={copy.sidebar.gitSync}
+                data-testid="sidebar-git-sync-button"
+                className="nyatat-icon-btn inline-flex h-7 w-7 items-center justify-center rounded text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                <GitBranch className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
+
           {onOpenNotionImport && (
             <Tooltip
               label={copy.topBar.importNotion}

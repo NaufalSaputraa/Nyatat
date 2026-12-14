@@ -18,6 +18,7 @@ import type { ReminderDuePayload } from "../../types/ipc";
 import { AskAIPanel } from "../ai/AskAIPanel";
 import { TiptapEditor } from "../editor/TiptapEditor";
 import { DiagnosticsModal } from "../modals/DiagnosticsModal";
+import { GitSyncModal } from "../modals/GitSyncModal";
 import { NotionImportModal } from "../modals/NotionImportModal";
 import { Sidebar } from "../sidebar/Sidebar";
 import { DailyNoteView } from "../views/DailyNoteView";
@@ -80,6 +81,7 @@ export function AppShell({
   const [askAiOpen, setAskAiOpen] = useState(false);
   const [notionImportOpen, setNotionImportOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [gitSyncOpen, setGitSyncOpen] = useState(false);
 
   const copy = language === "id" ? id : en;
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -268,7 +270,13 @@ export function AppShell({
                 }}
                 onOpenDiagnostics={() => {
                   setNotionImportOpen(false);
+                  setGitSyncOpen(false);
                   setDiagnosticsOpen(true);
+                }}
+                onOpenGitSync={() => {
+                  setNotionImportOpen(false);
+                  setDiagnosticsOpen(false);
+                  setGitSyncOpen(true);
                 }}
               />
             </ErrorBoundary>
@@ -588,6 +596,17 @@ export function AppShell({
         <DiagnosticsModal
           isOpen={diagnosticsOpen}
           onClose={() => setDiagnosticsOpen(false)}
+        />
+      </ErrorBoundary>
+
+      <ErrorBoundary
+        label="Git Sync"
+        overlay
+        onReset={() => setGitSyncOpen(false)}
+      >
+        <GitSyncModal
+          isOpen={gitSyncOpen}
+          onClose={() => setGitSyncOpen(false)}
         />
       </ErrorBoundary>
     </div>

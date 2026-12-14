@@ -51,6 +51,9 @@
     "allow-ai-test-connection",
     "allow-ai-stream-inline",
     "allow-ai-ask-workspace",
-    "allow-ai-parse-smart-input"
+    "allow-ai-parse-smart-input",
+    "allow-git-status",
+    "allow-git-init-repo",
+    "allow-git-sync"
   ]
 }

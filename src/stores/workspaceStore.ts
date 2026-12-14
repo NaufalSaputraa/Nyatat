@@ -19,6 +19,8 @@ import type {
   FileTreeNode,
   FolderViewConfig,
   NoteDocument,
+  Priority,
+  SavedViewConfig,
   WorkspaceConfig,
   WorkspaceInfo,
 } from "../types/ipc";
@@ -45,11 +47,19 @@ export interface NavHistoryEntry {
   date?: string;
 }
 
+export interface TaskFilterPreset {
+  query: string;
+  priority: Priority | "all";
+  tag: string | null;
+}
+
 interface WorkspaceState {
   workspaceInfo: WorkspaceInfo | null;
   tree: FileTreeNode[];
   pinnedPaths: string[];
   folderViews: Record<string, FolderViewConfig>;
+  savedViews: SavedViewConfig[];
+  pendingTaskFilter: TaskFilterPreset | null;
   minimizeToTray: boolean;
   theme: ThemeMode;
   language: LanguageCode;
@@ -91,6 +101,10 @@ interface WorkspaceState {
   toggleFolderExpanded: (relPath: string) => void;
   togglePinPath: (relPath: string) => Promise<void>;
   setFolderView: (folderRelPath: string, config: FolderViewConfig) => Promise<void>;
+  saveFilterView: (name: string, filter: TaskFilterPreset) => Promise<void>;
+  deleteSavedView: (id: string) => Promise<void>;
+  openFilteredTasksView: (filter: TaskFilterPreset) => void;
+  clearPendingTaskFilter: () => void;
   setTheme: (theme: ThemeMode) => Promise<void>;
   cycleTheme: () => Promise<void>;
   setLanguage: (lang: LanguageCode) => void;
@@ -304,6 +318,7 @@ function buildWorkspaceConfigSnapshot(state: WorkspaceState): WorkspaceConfig {
     lastOpenedPath: state.tabs.find((t) => t.id === state.activeTabId)?.relPath ?? null,
     folderViews: state.folderViews,
     minimizeToTray: state.minimizeToTray,
+    savedViews: state.savedViews,
   };
 }
 
@@ -346,6 +361,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
     tree: [],
     pinnedPaths: [],
     folderViews: {},
+    savedViews: [],
+    pendingTaskFilter: null,
     minimizeToTray: true,
     theme: "light",
     language: "id",
@@ -437,6 +454,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           tree,
           pinnedPaths: wsCfg?.pinnedPaths ?? [],
           folderViews: wsCfg?.folderViews ?? {},
+          savedViews: wsCfg?.savedViews ?? [],
+          pendingTaskFilter: null,
           minimizeToTray: wsCfg?.minimizeToTray ?? cfg.minimizeToTray,
           theme,
           isIndexing: effectiveIsIndexing,
@@ -785,6 +804,44 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       set({ language: lang });
     },
 
+    saveFilterView: async (name, filter) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const nextItem: SavedViewConfig = {
+        id: `view-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        query: filter.query,
+        priority: filter.priority,
+        tag: filter.tag,
+      };
+      set((state) => ({ savedViews: [...state.savedViews, nextItem] }));
+      if (isTauriRuntime()) {
+        await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
+          () => undefined
+        );
+      }
+    },
+
+    deleteSavedView: async (id) => {
+      set((state) => ({
+        savedViews: state.savedViews.filter((v) => v.id !== id),
+      }));
+      if (isTauriRuntime()) {
+        await saveWorkspaceConfig(buildWorkspaceConfigSnapshot(get())).catch(
+          () => undefined
+        );
+      }
+    },
+
+    openFilteredTasksView: (filter) => {
+      set({ pendingTaskFilter: filter });
+      get().openAllTasksTab();
+    },
+
+    clearPendingTaskFilter: () => {
+      set({ pendingTaskFilter: null });
+    },
+
     createAndOpenNote: async (folderRelPath, title, templateRelPath) => {
       const doc = await createNote(folderRelPath, title, templateRelPath);
       await get().refreshTree().catch(() => undefined);
@@ -984,6 +1041,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
         tree: [],
         pinnedPaths: [],
         folderViews: {},
+        savedViews: [],
+        pendingTaskFilter: null,
         minimizeToTray: true,
         theme: "light",
         language: "id",

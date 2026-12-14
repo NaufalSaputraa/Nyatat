@@ -228,9 +228,20 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
             continue;
         }
         if matches!(lower.as_str(), "daily" | "weekly" | "monthly" | "weekdays") {
-            parsed_recurrence = Some(lower.clone());
-            i += 1;
-            continue;
+            let has_explicit_phrase_ahead = tokens[i + 1..]
+                .windows(2)
+                .any(|w| {
+                    matches!(w[0].to_ascii_lowercase().as_str(), "setiap" | "tiap" | "every")
+                        && matches!(
+                            w[1].to_ascii_lowercase().as_str(),
+                            "hari" | "day" | "minggu" | "pekan" | "week" | "bulan" | "month" | "weekday" | "weekdays"
+                        )
+                });
+            if parsed_recurrence.is_none() && !(i == 0 && has_explicit_phrase_ahead) {
+                parsed_recurrence = Some(lower.clone());
+                i += 1;
+                continue;
+            }
         }
 
         // 2. Multi-word date ("hari ini")
@@ -512,7 +523,12 @@ mod tests {
         assert_eq!(standup.recurrence.as_deref(), Some("weekdays"));
 
         let review = parse_smart_input("Weekly review setiap minggu", now);
-        assert_eq!(review.title, "Review");
+        assert_eq!(review.title, "Weekly review");
         assert_eq!(review.recurrence.as_deref(), Some("weekly"));
+
+        let retro = parse_smart_input("Weekly sprint retro every week tomorrow 10:00", now);
+        assert_eq!(retro.title, "Weekly sprint retro");
+        assert_eq!(retro.recurrence.as_deref(), Some("weekly"));
+        assert_eq!(retro.due_date.as_deref(), Some("2026-12-02"));
     }
 }

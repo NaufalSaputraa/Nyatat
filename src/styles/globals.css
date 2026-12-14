@@ -535,6 +535,47 @@ html.nyatat-theme-transitioning * {
   margin: 0.75rem 0;
 }
 
+.nyatat-editor-prose blockquote.nyatat-callout {
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  padding: 0.7rem 0.95rem;
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.nyatat-editor-prose blockquote.nyatat-callout[data-callout="tip"] {
+  border-left-color: #10b981;
+  background-color: rgba(16, 185, 129, 0.08);
+}
+
+.nyatat-editor-prose blockquote.nyatat-callout[data-callout="important"] {
+  border-left-color: #8b5cf6;
+  background-color: rgba(139, 92, 246, 0.08);
+}
+
+.nyatat-editor-prose blockquote.nyatat-callout[data-callout="warning"] {
+  border-left-color: #f59e0b;
+  background-color: rgba(245, 158, 11, 0.09);
+}
+
+.nyatat-editor-prose blockquote.nyatat-callout[data-callout="caution"] {
+  border-left-color: #ef4444;
+  background-color: rgba(239, 68, 68, 0.09);
+}
+
+.nyatat-editor-prose .nyatat-callout-badge {
+  display: inline-block;
+  font-size: 0.75em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.05em 0.4em;
+  border-radius: 4px;
+  background-color: var(--bg-card);
+  color: var(--accent);
+  margin-right: 0.35rem;
+}
+
 .nyatat-editor-prose hr {
   border: 0;
   border-top: 1px solid var(--border-strong);

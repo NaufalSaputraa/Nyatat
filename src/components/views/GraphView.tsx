@@ -52,10 +52,10 @@ function computeInitialLayout(graph: WorkspaceGraph): Record<string, NodePositio
   if (n <= 1) return positions;
 
   const iterations = Math.min(120, Math.max(40, n * 4));
-  const repulsion = 4200;
-  const springLen = 135;
+  const repulsion = 7600;
+  const springLen = 165;
   const springK = 0.035;
-  const centerGravity = 0.015;
+  const centerGravity = 0.012;
   const damping = 0.82;
 
   for (let iter = 0; iter < iterations; iter += 1) {
@@ -97,8 +97,28 @@ function computeInitialLayout(graph: WorkspaceGraph): Record<string, NodePositio
       const p = positions[node.id];
       p.vx = (p.vx + (cx - p.x) * centerGravity) * damping;
       p.vy = (p.vy + (cy - p.y) * centerGravity) * damping;
-      p.x = Math.max(48, Math.min(CANVAS_W - 48, p.x + p.vx));
-      p.y = Math.max(48, Math.min(CANVAS_H - 48, p.y + p.vy));
+      p.x = Math.max(56, Math.min(CANVAS_W - 56, p.x + p.vx));
+      p.y = Math.max(44, Math.min(CANVAS_H - 52, p.y + p.vy));
+    }
+  }
+
+  // Label collision relaxation so adjacent node titles do not overlap horizontally.
+  for (let pass = 0; pass < 14; pass += 1) {
+    for (let i = 0; i < n; i += 1) {
+      const a = positions[nodes[i].id];
+      for (let j = i + 1; j < n; j += 1) {
+        const b = positions[nodes[j].id];
+        const dx = a.x - b.x;
+        const dy = a.y - b.y;
+        if (Math.abs(dx) < 136 && Math.abs(dy) < 30) {
+          const pushY = (30 - Math.abs(dy)) * 0.35 * (dy >= 0 ? 1 : -1);
+          const pushX = (136 - Math.abs(dx)) * 0.14 * (dx >= 0 ? 1 : -1);
+          a.y = Math.max(44, Math.min(CANVAS_H - 52, a.y + pushY));
+          b.y = Math.max(44, Math.min(CANVAS_H - 52, b.y - pushY));
+          a.x = Math.max(56, Math.min(CANVAS_W - 56, a.x + pushX));
+          b.x = Math.max(56, Math.min(CANVAS_W - 56, b.x - pushX));
+        }
+      }
     }
   }
 

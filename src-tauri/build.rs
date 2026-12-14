@@ -42,6 +42,9 @@ fn main() {
                 "ai_stream_inline",
                 "ai_ask_workspace",
                 "ai_parse_smart_input",
+                "git_status",
+                "git_init_repo",
+                "git_sync",
             ]),
         ),
     )

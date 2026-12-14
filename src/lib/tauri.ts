@@ -15,6 +15,8 @@ import type {
   FileChangedEvent,
   FileDeletedEvent,
   FileTreeNode,
+  GitStatusInfo,
+  GitSyncResult,
   HealthDiagnostics,
   ImportSummary,
   IndexProgressPayload,
@@ -255,6 +257,20 @@ export async function resolveWikilink(
 
 export async function getWorkspaceGraph(): Promise<WorkspaceGraph> {
   return invoke<WorkspaceGraph>("get_workspace_graph");
+}
+
+export async function gitStatus(): Promise<GitStatusInfo> {
+  return invoke<GitStatusInfo>("git_status");
+}
+
+export async function gitInitRepo(): Promise<GitStatusInfo> {
+  return invoke<GitStatusInfo>("git_init_repo");
+}
+
+export async function gitSync(commitMessage?: string): Promise<GitSyncResult> {
+  return invoke<GitSyncResult>("git_sync", {
+    commitMessage: commitMessage?.trim() ? commitMessage.trim() : null,
+  });
 }
 
 export async function convertToTask(

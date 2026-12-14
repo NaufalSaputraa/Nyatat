@@ -61,6 +61,23 @@ impl Default for FolderViewConfig {
     }
 }
 
+fn default_all_priority() -> String {
+    "all".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedViewConfig {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default = "default_all_priority")]
+    pub priority: String,
+    #[serde(default)]
+    pub tag: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkspaceConfig {
@@ -69,6 +86,7 @@ pub struct WorkspaceConfig {
     pub last_opened_path: Option<String>,
     pub folder_views: HashMap<String, FolderViewConfig>,
     pub minimize_to_tray: bool,
+    pub saved_views: Vec<SavedViewConfig>,
 }
 
 impl Default for WorkspaceConfig {
@@ -79,6 +97,7 @@ impl Default for WorkspaceConfig {
             last_opened_path: None,
             folder_views: HashMap::new(),
             minimize_to_tray: true,
+            saved_views: Vec::new(),
         }
     }
 }
@@ -397,7 +416,7 @@ pub fn canonical_workspace_root(path: &Path) -> Result<PathBuf, AppError> {
 pub fn read_app_config_file(path: &Path) -> AppConfig {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+        .and_then(|s| serde_json::from_str::<AppConfig>(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -411,7 +430,7 @@ pub fn load_workspace_config(ws: &WorkspaceState) -> WorkspaceConfig {
     }
     std::fs::read_to_string(&ws.config_path)
         .ok()
-        .and_then(|s| serde_json::from_str::<WorkspaceConfig>(&s).ok())
+        .and_then(|s| serde_json::from_str::<WorkspaceConfig>(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -599,4 +618,25 @@ fn extract_updated_at(
         .ok()
         .and_then(|m| m.modified().ok())
         .map(system_time_to_rfc3339)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_read_app_config_strips_utf8_bom() {
+        let dir = std::env::temp_dir().join(format!("nyatat-bom-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("app.json");
+        std::fs::write(
+            &path,
+            "\u{feff}{\"lastWorkspace\":\"D:\\\\Notes\",\"minimizeToTray\":false}",
+        )
+        .unwrap();
+        let cfg = read_app_config_file(&path);
+        assert_eq!(cfg.last_workspace.as_deref(), Some("D:\\Notes"));
+        assert!(!cfg.minimize_to_tray);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

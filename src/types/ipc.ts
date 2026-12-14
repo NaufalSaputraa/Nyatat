@@ -247,12 +247,39 @@ export interface FolderViewConfig {
   kanbanColumns: string[];
 }
 
+export interface SavedViewConfig {
+  id: string;
+  name: string;
+  query: string;
+  priority: string;
+  tag: string | null;
+}
+
+export interface GitStatusInfo {
+  isRepo: boolean;
+  gitAvailable: boolean;
+  branch: string | null;
+  remote: string | null;
+  changedFiles: number;
+  ahead: number;
+  behind: number;
+  summaryLines: string[];
+}
+
+export interface GitSyncResult {
+  committed: boolean;
+  pulled: boolean;
+  pushed: boolean;
+  message: string;
+}
+
 export interface WorkspaceConfig {
   theme: string;
   pinnedPaths: string[];
   lastOpenedPath: string | null;
   folderViews: Record<string, FolderViewConfig>;
   minimizeToTray: boolean;
+  savedViews?: SavedViewConfig[];
 }
 
 export interface AppConfigResponse {

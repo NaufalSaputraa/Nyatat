@@ -31,6 +31,10 @@ export const en = {
     graph: "Graph",
     graphDesc: "Explore an interactive knowledge graph of notes, [[Wiki-links]], and tags.",
     dropToMoveRoot: "Drop here to move to root",
+    savedViews: "Saved Views",
+    tags: "Tags",
+    gitSync: "Git Sync",
+    gitSyncDesc: "Sync your local workspace with a Git repository.",
   },
   calendar: {
     todayButton: "Today",
@@ -242,6 +246,9 @@ export const en = {
     tocExpand: "Expand outline",
     tocCollapse: "Collapse outline",
     tocEmpty: "No headings",
+    localGraph: "Local Graph",
+    openFullGraph: "Open Full Graph",
+    noLocalLinks: "No direct links to or from this note yet.",
   },
   splitView: {
     paneLabel: "Split view pane",
@@ -312,6 +319,9 @@ export const en = {
     viewCalendar: "Calendar",
     quickAddForDate: "New task on this day...",
     recurringNextScheduled: "Next occurrence scheduled",
+    saveView: "Save view",
+    saveViewPlaceholder: "Saved view name...",
+    deleteSavedView: "Delete saved view",
   },
   smartInput: {
     title: "Smart Input",
@@ -520,6 +530,24 @@ export const en = {
     empty: "Create notes and link them with [[Wiki-links]] to build your graph.",
     hintClick: "Click a node to preview · Double-click to open · Drag to rearrange",
   },
+  gitSync: {
+    title: "Git Sync",
+    subtitle: "Commit, pull, and push your local Markdown vault via Git",
+    notRepo: "This workspace is not a Git repository yet.",
+    gitMissing: "Git was not found in PATH.",
+    initRepo: "Initialize Git Repo",
+    initializing: "Initializing...",
+    branch: "Branch",
+    remote: "Remote",
+    noRemote: "None configured",
+    changes: "Pending changes",
+    cleanTree: "Working tree is clean.",
+    commitPlaceholder: "Optional commit message...",
+    syncNow: "Sync Now",
+    syncing: "Syncing...",
+    refresh: "Refresh",
+    close: "Close",
+  },
 } as const;
 
 export interface Translations {
@@ -555,6 +583,10 @@ export interface Translations {
     graph: string;
     graphDesc: string;
     dropToMoveRoot: string;
+    savedViews: string;
+    tags: string;
+    gitSync: string;
+    gitSyncDesc: string;
   };
   calendar: {
     todayButton: string;
@@ -752,6 +784,9 @@ export interface Translations {
     tocExpand: string;
     tocCollapse: string;
     tocEmpty: string;
+    localGraph: string;
+    openFullGraph: string;
+    noLocalLinks: string;
   };
   splitView: {
     paneLabel: string;
@@ -822,6 +857,9 @@ export interface Translations {
     viewCalendar: string;
     quickAddForDate: string;
     recurringNextScheduled: string;
+    saveView: string;
+    saveViewPlaceholder: string;
+    deleteSavedView: string;
   };
   smartInput: {
     title: string;
@@ -1025,5 +1063,23 @@ export interface Translations {
     linksCount: string;
     empty: string;
     hintClick: string;
+  };
+  gitSync: {
+    title: string;
+    subtitle: string;
+    notRepo: string;
+    gitMissing: string;
+    initRepo: string;
+    initializing: string;
+    branch: string;
+    remote: string;
+    noRemote: string;
+    changes: string;
+    cleanTree: string;
+    commitPlaceholder: string;
+    syncNow: string;
+    syncing: string;
+    refresh: string;
+    close: string;
   };
 }

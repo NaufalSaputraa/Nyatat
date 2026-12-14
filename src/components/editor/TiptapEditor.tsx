@@ -50,6 +50,7 @@ import { ExternalConflictBanner } from "../banners/ExternalConflictBanner";
 import { Tooltip } from "../ui/Tooltip";
 import { BacklinksPanel } from "./BacklinksPanel";
 import { FindReplaceBar } from "./FindReplaceBar";
+import { LocalGraphPanel } from "./LocalGraphPanel";
 import { MiniTOC, extractHeadingsFromMarkdown, type TocHeading } from "./MiniTOC";
 import { PageHeader } from "./PageHeader";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -2083,9 +2084,13 @@ export function TiptapEditor({
         />
       )}
 
-      <div className="nyatat-no-print">
+      <div className="nyatat-no-print flex flex-col gap-2">
         <BacklinksPanel
           pageId={doc.id}
+          relPath={doc.relPath}
+          refreshToken={doc.contentHash}
+        />
+        <LocalGraphPanel
           relPath={doc.relPath}
           refreshToken={doc.contentHash}
         />

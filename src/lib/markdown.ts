@@ -1534,6 +1534,56 @@ export const NyatatBlockMath = BlockMath.extend({
   },
 });
 
+const CALLOUT_PLUGIN_KEY = new PluginKey("nyatatCalloutDecorator");
+
+export const NyatatCalloutDecorator = Extension.create({
+  name: "nyatatCalloutDecorator",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        key: CALLOUT_PLUGIN_KEY,
+        props: {
+          decorations(state) {
+            const decorations: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              if (node.type.name !== "blockquote") {
+                return true;
+              }
+              const firstChild = node.firstChild;
+              if (!firstChild || firstChild.type.name !== "paragraph") {
+                return false;
+              }
+              const text = firstChild.textContent;
+              const match = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i);
+              if (!match) {
+                return false;
+              }
+              const kind = match[1].toLowerCase();
+              decorations.push(
+                Decoration.node(pos, pos + node.nodeSize, {
+                  class: `nyatat-callout nyatat-callout-${kind}`,
+                  "data-callout": kind,
+                })
+              );
+              const badgeStart = pos + 2;
+              const badgeEnd = badgeStart + match[0].length;
+              if (badgeEnd <= pos + node.nodeSize) {
+                decorations.push(
+                  Decoration.inline(badgeStart, badgeEnd, {
+                    class: "nyatat-callout-badge",
+                  })
+                );
+              }
+              return false;
+            });
+            return DecorationSet.create(state.doc, decorations);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 export interface CreateNyatatExtensionsOptions {
   placeholder?: string;
   includePlaceholder?: boolean;
@@ -1603,6 +1653,7 @@ export function createNyatatExtensions(
     TableCell,
     NyatatImage,
     NyatatWikiLink,
+    NyatatCalloutDecorator,
     NyatatFindReplaceExtension,
   ];
 

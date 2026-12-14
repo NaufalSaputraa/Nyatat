@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowUpRight,
+  BookmarkPlus,
   CalendarDays,
   Check,
   ChevronDown,
@@ -36,6 +37,7 @@ import {
   formatLocalizedPriority,
   getLocalIsoDate,
   getTaskItemKey,
+  hasActiveTaskFilter,
   isEditingTextElement,
   normalizeDateKey,
   observeScrollRect,
@@ -97,6 +99,11 @@ export function VirtualAllTasksView({
   const language = useWorkspaceStore((s) => s.language);
   const storeOpenSidePeek = useWorkspaceStore((s) => s.openSidePeek);
   const refreshTree = useWorkspaceStore((s) => s.refreshTree);
+  const pendingTaskFilter = useWorkspaceStore((s) => s.pendingTaskFilter);
+  const clearPendingTaskFilter = useWorkspaceStore(
+    (s) => s.clearPendingTaskFilter
+  );
+  const saveFilterView = useWorkspaceStore((s) => s.saveFilterView);
 
   const tasks = useTaskStore((s) => s.tasks);
   const isLoading = useTaskStore((s) => s.isLoading);
@@ -126,6 +133,15 @@ export function VirtualAllTasksView({
   const [actionError, setActionError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
   const [filter, setFilter] = useState(EMPTY_TASK_FILTER);
+  const [savingView, setSavingView] = useState(false);
+  const [savedViewName, setSavedViewName] = useState("");
+
+  useEffect(() => {
+    if (pendingTaskFilter) {
+      setFilter(pendingTaskFilter);
+      clearPendingTaskFilter();
+    }
+  }, [clearPendingTaskFilter, pendingTaskFilter]);
 
   const displayError = actionError ?? taskError;
 
@@ -482,12 +498,78 @@ export function VirtualAllTasksView({
       </header>
 
       {tasks.length > 0 && (
-        <TaskFilterBar
-          filter={filter}
-          availableTags={availableTags}
-          copy={copy}
-          onChange={setFilter}
-        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <TaskFilterBar
+              filter={filter}
+              availableTags={availableTags}
+              copy={copy}
+              onChange={setFilter}
+            />
+          </div>
+
+          {hasActiveTaskFilter(filter) &&
+            (savingView ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = savedViewName.trim();
+                  if (trimmed) {
+                    void saveFilterView(trimmed, filter);
+                  }
+                  setSavedViewName("");
+                  setSavingView(false);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={savedViewName}
+                  onChange={(e) => setSavedViewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setSavedViewName("");
+                      setSavingView(false);
+                    }
+                  }}
+                  placeholder={copy.views.saveViewPlaceholder}
+                  aria-label={copy.views.saveViewPlaceholder}
+                  className="h-7 w-36 rounded-lg border px-2 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-card)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="h-7 rounded-lg px-2.5 text-xs font-medium"
+                  style={{
+                    backgroundColor: "var(--accent)",
+                    color: "var(--accent-fg)",
+                  }}
+                >
+                  {copy.views.createNote}
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                data-testid="save-filter-view-button"
+                onClick={() => setSavingView(true)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
+                style={{
+                  borderColor: "var(--border-subtle)",
+                  backgroundColor: "var(--bg-card)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{copy.views.saveView}</span>
+              </button>
+            ))}
+        </div>
       )}
 
       {showNewTask && (

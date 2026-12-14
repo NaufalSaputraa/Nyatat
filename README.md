@@ -6,6 +6,7 @@
 
 Built with **Tauri 2**, **Rust**, **React 19**, **TypeScript**, and **SQLite FTS5** — fast, private, and 100% yours on disk.
 
+[![CI](https://github.com/NaufalSaputraa/Nyatat/actions/workflows/ci.yml/badge.svg)](https://github.com/NaufalSaputraa/Nyatat/actions/workflows/ci.yml)
 ![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-Workspace-CE422B?style=flat-square&logo=rust&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
@@ -52,11 +53,11 @@ Capture tasks, reminders, or notes from anywhere (`Ctrl+Shift+Space` or `Smart I
 - **Plain `.md` files on disk** — zero vendor lock-in; raw YAML frontmatter and unknown keys are preserved byte-for-byte.
 - **SQLite FTS5 + WAL** — sub-millisecond full-text search, backlink resolution, and graph indexing in `.nyatat/index.db`.
 - **Self-write-aware file watcher** — auto-reloads clean notes on external edits and surfaces a non-destructive conflict banner (`Reload`, `Keep Mine`, `Save as Copy`) when dirty.
-- **Sidebar Drag & Drop** — drag notes or folders directly onto target folders or back to workspace root, automatically rewriting `[[Wiki-links]]` and updating open tabs.
+- **Sidebar Drag & Drop & Git Auto-Sync** — drag notes or folders to reorganize (`[[Wiki-links]]` auto-updated) and sync your vault to any Git remote with one click (`Git Sync` modal with `.nyatat/` auto-gitignore).
 
 ### Structured Knowledge & Tasks
-- **Editor Power Tools**: Slash commands (`/`), `[[Wiki-link]]` autocomplete, KaTeX math (`$...$` / `$$...$$`), syntax-highlighted code blocks, Find & Replace, **Split View**, and **Export PDF** (`Ctrl+P`).
-- **Task Views**: Virtualized **All Tasks** (`C`, `J/K`, `S`, `P`, `X` keyboard shortcuts), **Folder Views** (List / Sortable Table / Custom Kanban), **Daily Notes** with incomplete-task migration, and **Monthly Task Calendar**.
+- **Editor Power Tools**: Slash commands (`/`), `[[Wiki-link]]` autocomplete, **Obsidian-style Callouts** (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), KaTeX math (`$...$` / `$$...$$`), syntax-highlighted code blocks, Find & Replace, **Split View**, **Local Graph** per note, and **Export PDF** (`Ctrl+P`).
+- **Task Views, Tag Explorer & Saved Views**: Virtualized **All Tasks** (`C`, `J/K`, `S`, `P`, `X` keyboard shortcuts), **Folder Views** (List / Sortable Table / Custom Kanban), **Daily Notes** with incomplete-task migration, **Monthly Task Calendar**, sidebar `#tag` explorer, and **Saved Filter Views**.
 - **Recurring Tasks**: `daily`, `weekdays`, `weekly`, and `monthly` rules via Smart Input, Properties Panel, or Task rollover with undoable toast notifications.
 
 ### Local-First AI, Snapshots & MCP
@@ -128,9 +129,9 @@ cargo build --release -p nyatat-mcp
 ```
 
 ### Verification Suite
-All automated checks pass across Rust and TypeScript (**195 automated tests**):
-- **Frontend (`vitest run`)**: 16 test files, **101 tests passed** (`tsc --noEmit`: 0 errors)
-- **Rust (`cargo test --workspace`)**: **94 tests passed** (`nyatat_core`: 38, `nyatat`: 46, `phase2_integration`: 3, `phase3_integration`: 3, `nyatat_mcp`: 4; `cargo clippy --all-targets -- -D warnings`: 0 warnings)
+All automated checks pass across Rust and TypeScript (**201 automated tests**):
+- **Frontend (`vitest run`)**: 17 test files, **105 tests passed** (`tsc --noEmit`: 0 errors)
+- **Rust (`cargo test --workspace`)**: **96 tests passed** (`nyatat_core`: 38, `nyatat`: 48, `phase2_integration`: 3, `phase3_integration`: 3, `nyatat_mcp`: 4; `cargo clippy --all-targets -- -D warnings`: 0 warnings)
 
 ---
 
@@ -140,6 +141,7 @@ All automated checks pass across Rust and TypeScript (**195 automated tests**):
 - [x] **Phase 2**: Folder Views (List / Table / Kanban), All Tasks, Daily Notes, Smart Input & Local-First AI
 - [x] **Phase 3**: Split View, Zstd Snapshots, Conflict Banner, Notion `.zip` Importer, `nyatat-mcp` & Health Diagnostics
 - [x] **Phase 4**: Filter & Sort, Custom Kanban Columns, Sidebar Drag & Drop, Knowledge Graph, Task Calendar & Recurring Tasks
+- [x] **Phase 5**: Git Auto-Sync, Saved Filter Views, Tag Explorer, Local Graph, Obsidian Callouts & GitHub Actions CI/CD
 
 ---
 

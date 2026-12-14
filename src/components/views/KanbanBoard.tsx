@@ -19,6 +19,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Repeat,
   Trash2,
 } from "lucide-react";
 import { en, type Translations } from "../../i18n/en";
@@ -136,7 +137,7 @@ function KanbanCard({
         </button>
       </div>
 
-      {(item.priority || dateKey || item.tags.length > 0) && (
+      {(item.priority || dateKey || item.recurrence || item.tags.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
           {item.priority && (
             <span
@@ -161,6 +162,20 @@ function KanbanCard({
               }}
             >
               {dateKey}
+            </span>
+          )}
+
+          {item.recurrence && (
+            <span
+              title={item.recurrence}
+              aria-label={item.recurrence}
+              className="inline-flex items-center rounded px-1.5 py-0.5"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              <Repeat className="h-3 w-3" aria-hidden="true" />
             </span>
           )}
 
@@ -443,7 +458,9 @@ export function KanbanBoard({
   const storeOpenSidePeek = useWorkspaceStore((s) => s.openSidePeek);
   const copy = language === "id" ? id : en;
 
-  const [noStatusCollapsed, setNoStatusCollapsed] = useState(false);
+  const [noStatusCollapsedOverride, setNoStatusCollapsedOverride] = useState<
+    boolean | null
+  >(null);
   const [addingColumn, setAddingColumn] = useState(false);
   const [newColumnName, setNewColumnName] = useState("");
   const [optimisticStatus, setOptimisticStatus] = useState<Record<string, string>>(
@@ -548,6 +565,8 @@ export function KanbanBoard({
   };
 
   const noStatusItems = grouped.get(NO_STATUS_COLUMN_ID) ?? [];
+  const noStatusCollapsed =
+    noStatusCollapsedOverride ?? noStatusItems.length === 0;
 
   return (
     <DndContext
@@ -705,7 +724,11 @@ export function KanbanBoard({
           todayStr={todayStr}
           collapsible
           collapsed={noStatusCollapsed}
-          onToggleCollapse={() => setNoStatusCollapsed((prev) => !prev)}
+          onToggleCollapse={() =>
+            setNoStatusCollapsedOverride((prev) =>
+              prev === null ? !noStatusCollapsed : !prev
+            )
+          }
           dragLabel={copy.views.dragCard}
           collapseLabel={copy.views.collapseColumn}
           expandLabel={copy.views.expandColumn}

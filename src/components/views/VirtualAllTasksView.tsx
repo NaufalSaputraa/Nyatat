@@ -3,10 +3,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlertTriangle,
   ArrowUpRight,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronRight,
+  List,
   Plus,
+  Repeat,
   X,
 } from "lucide-react";
 import { en } from "../../i18n/en";
@@ -21,10 +24,15 @@ import {
 import { useTaskStore } from "../../stores/taskStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { Priority, TaskItem } from "../../types/ipc";
+import { TaskCalendarView } from "./TaskCalendarView";
 import {
+  EMPTY_TASK_FILTER,
   PrioritySignalIcon,
   StatusRingIcon,
+  TaskFilterBar,
   cycleTaskPriority,
+  extractAvailableTags,
+  filterTaskItems,
   formatLocalizedPriority,
   getLocalIsoDate,
   getTaskItemKey,
@@ -116,10 +124,17 @@ export function VirtualAllTasksView({
   const [priorityMenuOpen, setPriorityMenuOpen] = useState(false);
   const [convertingKey, setConvertingKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"list" | "calendar">("list");
+  const [filter, setFilter] = useState(EMPTY_TASK_FILTER);
 
   const displayError = actionError ?? taskError;
 
   const todayStr = getLocalIsoDate();
+  const availableTags = useMemo(() => extractAvailableTags(tasks), [tasks]);
+  const filteredTasks = useMemo(
+    () => filterTaskItems(tasks, filter),
+    [filter, tasks]
+  );
 
   useEffect(() => {
     if (isTauriRuntime() || useTaskStore.getState().tasks.length === 0) {
@@ -141,7 +156,7 @@ export function VirtualAllTasksView({
       "no-date": [],
       completed: [],
     };
-    for (const item of tasks) {
+    for (const item of filteredTasks) {
       buckets[classifyTaskGroup(item, todayStr)].push(item);
     }
 
@@ -180,7 +195,7 @@ export function VirtualAllTasksView({
     }
 
     return { flatRows: rows, visibleTasks: visTasks };
-  }, [completedCollapsed, copy, tasks, todayStr]);
+  }, [completedCollapsed, copy, filteredTasks, todayStr]);
 
   const virtualizer = useVirtualizer({
     count: flatRows.length,
@@ -330,6 +345,23 @@ export function VirtualAllTasksView({
     }
   };
 
+  const handleQuickAddForDate = async (dateStr: string, title: string) => {
+    setActionError(null);
+    clearError();
+    try {
+      const created = await createNote("Tasks", title);
+      await ipcUpdateNoteProperties(
+        created.relPath,
+        { status: "To Do", due_date: dateStr },
+        created.contentHash
+      ).catch(() => undefined);
+      await loadAllTasks().catch(() => undefined);
+      await refreshTree().catch(() => undefined);
+    } catch (err) {
+      setActionError(formatAppError(err));
+    }
+  };
+
   const handleBulkDone = async () => {
     if (selectedItems.length === 0) return;
     const count = selectedItems.length;
@@ -388,19 +420,75 @@ export function VirtualAllTasksView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowNewTask((prev) => !prev)}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
-          style={{
-            backgroundColor: "var(--accent)",
-            color: "var(--accent-fg)",
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{copy.views.addTask}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div
+            role="group"
+            aria-label={copy.sidebar.allTasks}
+            className="flex items-center rounded-lg border p-0.5"
+            style={{
+              borderColor: "var(--border-subtle)",
+              backgroundColor: "var(--bg-sidebar)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              aria-pressed={viewMode === "list"}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor:
+                  viewMode === "list" ? "var(--bg-card)" : "transparent",
+                color:
+                  viewMode === "list"
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{copy.views.viewList}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("calendar")}
+              aria-pressed={viewMode === "calendar"}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor:
+                  viewMode === "calendar" ? "var(--bg-card)" : "transparent",
+                color:
+                  viewMode === "calendar"
+                    ? "var(--text-primary)"
+                    : "var(--text-secondary)",
+              }}
+            >
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{copy.views.viewCalendar}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowNewTask((prev) => !prev)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+            style={{
+              backgroundColor: "var(--accent)",
+              color: "var(--accent-fg)",
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{copy.views.addTask}</span>
+          </button>
+        </div>
       </header>
+
+      {tasks.length > 0 && (
+        <TaskFilterBar
+          filter={filter}
+          availableTags={availableTags}
+          copy={copy}
+          onChange={setFilter}
+        />
+      )}
 
       {showNewTask && (
         <form
@@ -482,6 +570,12 @@ export function VirtualAllTasksView({
         <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
           {copy.sidePeek.loading}
         </p>
+      ) : viewMode === "calendar" ? (
+        <TaskCalendarView
+          tasks={filteredTasks}
+          onOpenSidePeek={handleOpen}
+          onQuickAddTask={handleQuickAddForDate}
+        />
       ) : flatRows.length === 0 ? (
         <div
           className="flex flex-1 items-center justify-center rounded-xl border border-dashed p-8 text-sm"
@@ -727,6 +821,19 @@ export function VirtualAllTasksView({
                     ))}
 
                     <PrioritySignalIcon priority={item.priority} />
+
+                    {item.recurrence && (
+                      <span
+                        title={item.recurrence}
+                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                        style={{
+                          backgroundColor: "var(--accent-soft)",
+                          color: "var(--accent)",
+                        }}
+                      >
+                        <Repeat className="h-2.5 w-2.5" aria-hidden="true" />
+                      </span>
+                    )}
 
                     {dateKey && (
                       <span

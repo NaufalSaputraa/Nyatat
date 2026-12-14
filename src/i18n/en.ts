@@ -28,6 +28,9 @@ export const en = {
     moreActions: "More actions",
     todayDesc: "Open today's daily journal and carry over unfinished tasks.",
     allTasksDesc: "View and filter every task and checklist across your vault.",
+    graph: "Graph",
+    graphDesc: "Explore an interactive knowledge graph of notes, [[Wiki-links]], and tags.",
+    dropToMoveRoot: "Drop here to move to root",
   },
   calendar: {
     todayButton: "Today",
@@ -176,6 +179,12 @@ export const en = {
     propPriority: "Priority",
     propDueDate: "Due date",
     propReminderAt: "Reminder",
+    propRecurrence: "Repeat",
+    recurrenceNone: "Does not repeat",
+    recurrenceDaily: "Daily",
+    recurrenceWeekdays: "Weekdays",
+    recurrenceWeekly: "Weekly",
+    recurrenceMonthly: "Monthly",
     propTags: "Tags",
     addTagPlaceholder: "Add tag...",
     addProperty: "Add property",
@@ -288,6 +297,21 @@ export const en = {
     convertingToTask: "Converting...",
     historyButton: "Version history",
     blockAi: "Ask AI",
+    filterPlaceholder: "Filter tasks...",
+    filterAllPriorities: "All priorities",
+    clearFilters: "Clear",
+    sortAsc: "Sorted ascending",
+    sortDesc: "Sorted descending",
+    addColumn: "Add column",
+    columnNamePlaceholder: "Column name...",
+    renameColumn: "Rename",
+    moveLeft: "Move left",
+    moveRight: "Move right",
+    deleteColumn: "Delete column",
+    viewList: "List",
+    viewCalendar: "Calendar",
+    quickAddForDate: "New task on this day...",
+    recurringNextScheduled: "Next occurrence scheduled",
   },
   smartInput: {
     title: "Smart Input",
@@ -484,6 +508,18 @@ export const en = {
     clear: "Clear",
     done: "Done",
   },
+  graph: {
+    title: "Knowledge Graph",
+    subtitle: "Interactive map of notes, [[Wiki-links]], and shared tags",
+    searchPlaceholder: "Highlight notes...",
+    showOrphans: "Show unlinked",
+    showTagLinks: "Tag links",
+    fitView: "Fit",
+    nodesCount: "notes",
+    linksCount: "links",
+    empty: "Create notes and link them with [[Wiki-links]] to build your graph.",
+    hintClick: "Click a node to preview · Double-click to open · Drag to rearrange",
+  },
 } as const;
 
 export interface Translations {
@@ -516,6 +552,9 @@ export interface Translations {
     moreActions: string;
     todayDesc: string;
     allTasksDesc: string;
+    graph: string;
+    graphDesc: string;
+    dropToMoveRoot: string;
   };
   calendar: {
     todayButton: string;
@@ -650,6 +689,12 @@ export interface Translations {
     propPriority: string;
     propDueDate: string;
     propReminderAt: string;
+    propRecurrence: string;
+    recurrenceNone: string;
+    recurrenceDaily: string;
+    recurrenceWeekdays: string;
+    recurrenceWeekly: string;
+    recurrenceMonthly: string;
     propTags: string;
     addTagPlaceholder: string;
     addProperty: string;
@@ -762,6 +807,21 @@ export interface Translations {
     convertingToTask: string;
     historyButton: string;
     blockAi: string;
+    filterPlaceholder: string;
+    filterAllPriorities: string;
+    clearFilters: string;
+    sortAsc: string;
+    sortDesc: string;
+    addColumn: string;
+    columnNamePlaceholder: string;
+    renameColumn: string;
+    moveLeft: string;
+    moveRight: string;
+    deleteColumn: string;
+    viewList: string;
+    viewCalendar: string;
+    quickAddForDate: string;
+    recurringNextScheduled: string;
   };
   smartInput: {
     title: string;
@@ -953,5 +1013,17 @@ export interface Translations {
     timeLabel: string;
     clear: string;
     done: string;
+  };
+  graph: {
+    title: string;
+    subtitle: string;
+    searchPlaceholder: string;
+    showOrphans: string;
+    showTagLinks: string;
+    fitView: string;
+    nodesCount: string;
+    linksCount: string;
+    empty: string;
+    hintClick: string;
   };
 }

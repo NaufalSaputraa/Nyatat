@@ -41,6 +41,7 @@
     "allow-search-notes",
     "allow-get-backlinks",
     "allow-resolve-wikilink",
+    "allow-get-workspace-graph",
     "allow-list-snapshots",
     "allow-diff-snapshot",
     "allow-restore-snapshot",

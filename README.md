@@ -2,114 +2,96 @@
 
 # Nyatat
 
-**Local-first Markdown workspace that feels like Notion, moves like Linear, and stays 100% yours on disk.**
+**Local-First Markdown Workspace, Task Manager & Knowledge Graph**
 
-[![Rust](https://img.shields.io/badge/Rust-1.97%2B-000000?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Tauri](https://img.shields.io/badge/Tauri-v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![Tiptap](https://img.shields.io/badge/Tiptap-v3%20%40tiptap%2Fmarkdown-111827)](https://tiptap.dev/)
-[![SQLite](https://img.shields.io/badge/SQLite-WAL%20%2B%20FTS5-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Phase](https://img.shields.io/badge/Status-Phase%201%2C%202%20%26%203%20Complete-15803D)](#-roadmap)
+Built with **Tauri 2**, **Rust**, **React 19**, **TypeScript**, and **SQLite FTS5** — fast, private, and 100% yours on disk.
+
+![Tauri 2](https://img.shields.io/badge/Tauri-2.x-24C8DB?style=flat-square&logo=tauri&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-Workspace-CE422B?style=flat-square&logo=rust&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-FTS5%20%2B%20WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-nyatat--mcp-F97316?style=flat-square)
 
 </div>
 
 ---
 
-## Why Nyatat?
+## Visual Tour
 
-- **Visual ergonomics without cloud lock-in:** Rich block editing (`⋮⋮` drag handles, slash menu, toggles, tables, inline properties) backed directly by plain `.md` files in your own folder (**BYOF** — Bring Your Own Folder).
-- **Speed-first task & daily workflow:** Virtualized views (`List | Table | Kanban`), single-key Linear-style task shortcuts, `Today` daily notes, and a deterministic bilingual (**ID + EN**) Smart Input parser with desktop reminders.
-- **Zero-egress security & private BYOK AI:** WebView has zero external network access. All BYOK AI calls (Gemini, OpenAI-compatible, or local Ollama) run strictly in Rust with OS Keyring secret storage, `.nyatatignore` filtering, and a **Local-Only Lock**.
+### Rich Markdown Editor, Properties & Recurrence
+WYSIWYG **Tiptap** editor with **Doc / Raw** mode, collapsible **Properties** (`Status`, `Priority`, `Due date`, `Reminder`, `Repeat`, `Tags`, custom fields), live **Table of Contents**, and **Backlinks** — all synced directly to plain `.md` files with YAML frontmatter.
 
----
+![Nyatat Editor Dark Mode](docs/screenshots/editor-dark.jpg)
 
-## Shipped Features (Phase 1, Phase 2 & Phase 3)
+### Folder Views: Kanban, Sortable Table & Filter Bar
+Switch any folder between **List**, **Table** (sortable by Title, Status, Priority, and Due Date), and **Kanban** with custom columns (`+ Add column`, rename, reorder, delete), drag-and-drop status updates, and instant search/priority/tag filtering.
 
-### Visual Block Editor & Writing Ergonomics
-- **Tiptap v3 + `@tiptap/markdown`:** Seamless WYSIWYG block editing with verified **2× Markdown round-trip idempotency**.
-- **Notion-grade blocks:** `⋮⋮` Drag Handle (`Turn Into`, `Duplicate`, `Delete`), Toggle `<details><summary>`, Task Lists, Tables, Syntax-highlighted Code Blocks (`lowlight`), and `/` Slash Menu.
-- **Portable Assets (`NyatatImage`):** Stores portable relative paths in `.md` (e.g. `../assets/<hash>.png`) while rendering securely via the custom `nyatat-asset` URI protocol.
-- **Writing tools:** In-note Find & Replace (`Ctrl+F` / `Ctrl+H`), URL-on-selection Smart Paste (`[text](url)`), `Doc | Raw` toggle (`Ctrl+E`), `blur`/`Enter` title rename with Windows filename sanitization, and compact `PropertiesPanel`.
-- **Calm Precision v2 UI:** WCAG 2.2 AA Light & Dark themes, browser-style closable tabs with `Alt+←` / `Alt+→` history, bilingual UI (`EN` / `ID`), and pane-level React `ErrorBoundary` isolation.
+![Nyatat Kanban Board](docs/screenshots/kanban-board.jpg)
 
-### Combined Task System, Daily Notes & Reminders
-- **Folder Views (`List | Table | Kanban`):** Persisted per folder in `.nyatat/workspace.json`, featuring `@tanstack/react-virtual` tables and `@dnd-kit` Kanban with `KeyboardSensor` and a collapsible `No Status` column.
-- **Global `All Tasks`:** Unifies frontmatter Page Tasks (`status` key) and inline `- [ ]` checklists (`@due(...)`, `@remind(...)`, `!high`/`!medium`/`!low`), grouped into `Overdue`, `Today`, `Upcoming`, `No Date`, and `Completed`.
-- **Keyboard-first task actions:** Single-key shortcuts (`C`, `J`/`K`, `S`, `P`, `X` — automatically disabled when typing inside inputs/editors), floating Bulk Edit bar, sequential per-file hash-safe toggles, and a 4-second **Undo** toast.
-- **`Today` Daily Notes & Mini Calendar:** One-click `Daily/YYYY-MM-DD.md` access, collapsible 1-week/month Mini Calendar, `Templates/` picker, one-click rollover of incomplete tasks from yesterday, and **`Convert to Task`** (`- [ ]` → dedicated `Tasks/*.md` + `[[Wiki-link]]`).
-- **Hybrid 2-Tier Smart Input & Tray Reminders:**
-  - **Tier 1 (Rust, `< 1 ms`, ID + EN):** Real-time parsing of phrases like `"ingatkan bayar kos besok jam 09:00 !!! #keuangan"` into clickable preview chips.
-  - **Tier 2 (`Tab` / `✨ AI Parse`):** Splits multi-sentence brain dumps into structured preview cards with checkboxes.
-  - **30s Desktop Reminder Engine + System Tray:** Fires native OS notifications within a 15-minute grace window even when minimized to the System Tray.
+### Interactive Knowledge Graph
+Explore how your notes connect via `[[Wiki-links]]` and shared `#tags` (`Ctrl+G`). Search-highlight nodes, toggle unlinked notes or tag edges, pan/zoom/drag nodes, single-click to preview in **Side Peek**, or double-click to open.
 
-### Zero-Data-Loss Storage, Snapshots & Knowledge Graph
-- **Local Snapshots (`zstd`):** Automatic `periodic`, `pre_conflict`, `pre_ai`, and `pre_delete` compressed snapshots stored outside your workspace (`<OS Cache>/nyatat/snapshots/`), capped at **30 versions/file** and **100 MB LRU**, with an XSS-safe diff viewer (`SnapshotDrawer`) and conflict-checked Restore.
-- **`[[Wiki-links]]` & `BacklinksPanel`:** `[[` autocomplete popup, `#heading` + `|alias` preservation, automatic backlink tracking (`ON UPDATE CASCADE`), and safe `rename_note` / `rename_folder` link rewriting.
-- **Instant Search (`Ctrl+K`):** SQLite FTS5 with weighted `bm25` ranking (title `10×`, tags `5×`, body `1×`) and XSS-safe token highlighting.
+![Nyatat Knowledge Graph](docs/screenshots/knowledge-graph.jpg)
 
-### BYOK AI with Privacy Guardrails
-- **3 Providers in Rust:** **Gemini**, **OpenAI-compatible**, and **Ollama** streaming over Tauri `Channel`s.
-- **OS Keyring + Local-Only Lock:** API keys live in your OS credential store (`keyring`, never in workspace files or logs). Enabling **Local-Only Lock** blocks any non-loopback endpoint (`localhost`, `127.0.0.1`, `::1`) with `NETWORK_BLOCKED` before network I/O.
-- **Strict Opt-In `Ask AI` & Inline `/ai`:** Cloud providers default workspace RAG to `OFF` (opt-in via `+ Active Note`, `@Note`, `@Folder` chips), respect `.nyatatignore` (`IGNORED_PATH`), and `/ai` streams into a **Diff Preview** with an automatic `pre_ai` snapshot before applying.
+### All Tasks Calendar & Recurring Rollover
+Toggle **All Tasks** between a virtualized **List** (Overdue / Today / Upcoming / No Date / Completed) and a **Monthly Calendar** with overdue highlights, `+` quick-add per day, and `↻` recurring tasks (`daily`, `weekdays`, `weekly`, `monthly`) that automatically roll over to their next occurrence on completion.
 
-### Power Features, Live Watcher, Migration & MCP (Phase 3)
-- **Live 300 ms FS Watcher & `ExternalConflictBanner`:** Hash-aware self-write suppression auto-reloads clean notes when edited externally and prompts a `Reload` / `Keep Mine` / `Save As Copy` banner (with automatic `pre_conflict` snapshot) when dirty.
-- **1-Click Notion ZIP Importer:** Converts Notion Markdown & CSV exports inside `nyatat-core` (`importer.rs`) with 32-hex UUID stripping, CSV-to-Markdown table conversion, content-addressed `assets/<hash16>.<ext>`, `[[Wiki-links]]` rewriting, and zip-slip / size-cap guards.
-- **Read-Write `nyatat-mcp` Server (`crates/nyatat-mcp/`):** Stdio JSON-RPC 2.0 MCP server sharing `nyatat-core` with 7 tools, `.nyatatignore` + symlink guards, and `TransactionBehavior::Immediate` concurrent SQLite WAL access.
-- **Lazy Global Quick Capture (`Ctrl+Alt+N` / `Cmd+Opt+N`):** Isolated `quick-capture.html` window locked down via runtime `AppManifest` + window-label ACLs to 4 IPC commands.
-- **Offline KaTeX Math, Callouts, `MiniTOC`, Split View & Print PDF:** Bundled offline KaTeX (`@tiptap/extension-mathematics`) with prose-`$` safety, `NyatatCallout` (`> [!NOTE|TIP|WARNING|IMPORTANT|CAUTION]`), floating `MiniTOC`, dual-pane Split View, clean `print.css` PDF export (`Ctrl+P`), and `DiagnosticsModal` health/bundle export.
+![Nyatat Task Calendar](docs/screenshots/task-calendar.jpg)
+
+### Natural-Language Smart Input
+Capture tasks, reminders, or notes from anywhere (`Ctrl+Shift+Space` or `Smart Input`) with bilingual (**ID / EN**) parsing for dates, times, `!` priorities, `#tags`, `@Folder`, and recurrence rules (`every week`, `setiap hari`, `weekdays`, `bulanan`).
+
+![Nyatat Smart Input](docs/screenshots/smart-input.jpg)
 
 ---
 
-## Architecture & Security Invariants
+## Key Features
 
-```mermaid
-flowchart LR
-    UI["React 19 + Tiptap v3 WebView\n(Zero-Egress CSP, Zustand Write Serializer)"]
-    IPC["Tauri v2 Typed IPC + Raw Binary\n(Per-Window Capabilities, nyatat-asset://)"]
-    CORE["nyatat-core (Rust)\nPath/Symlink Guard · Atomic Write · YAML Parser\nSQLite WAL + FTS5 · zstd Snapshots · Smart Input"]
-    AI["Rust BYOK AI Client\n(OS Keyring · Local-Only Lock · .nyatatignore)"]
-    DISK[("BYOF Workspace (.md, assets/)\n+ OS Cache (index.db, snapshots/, logs/)")]
+### Local-First Vault & Safe Sync
+- **Plain `.md` files on disk** — zero vendor lock-in; raw YAML frontmatter and unknown keys are preserved byte-for-byte.
+- **SQLite FTS5 + WAL** — sub-millisecond full-text search, backlink resolution, and graph indexing in `.nyatat/index.db`.
+- **Self-write-aware file watcher** — auto-reloads clean notes on external edits and surfaces a non-destructive conflict banner (`Reload`, `Keep Mine`, `Save as Copy`) when dirty.
+- **Sidebar Drag & Drop** — drag notes or folders directly onto target folders or back to workspace root, automatically rewriting `[[Wiki-links]]` and updating open tabs.
 
-    UI <--> IPC
-    IPC <--> CORE
-    IPC <--> AI
-    CORE <--> DISK
-```
+### Structured Knowledge & Tasks
+- **Editor Power Tools**: Slash commands (`/`), `[[Wiki-link]]` autocomplete, KaTeX math (`$...$` / `$$...$$`), syntax-highlighted code blocks, Find & Replace, **Split View**, and **Export PDF** (`Ctrl+P`).
+- **Task Views**: Virtualized **All Tasks** (`C`, `J/K`, `S`, `P`, `X` keyboard shortcuts), **Folder Views** (List / Sortable Table / Custom Kanban), **Daily Notes** with incomplete-task migration, and **Monthly Task Calendar**.
+- **Recurring Tasks**: `daily`, `weekdays`, `weekly`, and `monthly` rules via Smart Input, Properties Panel, or Task rollover with undoable toast notifications.
 
-- **Strict Data Separation:** Your workspace holds only `.md`, `assets/`, `.nyatat/workspace.json`, and optional `.nyatatignore`. `index.db`, `snapshots/`, and daily `logs/` stay in `<OS App Cache Dir>/nyatat/`.
-- **Zero Silent Frontmatter Pollution:** Editing a plain `.md` note never injects `---` YAML blocks; existing YAML frontmatter is preserved byte-for-byte on body edits and patched via `serde_yaml_ng` preserving foreign keys.
-- **Windows-Resilient Atomic Writes & Path Guards:** `dunce` canonicalization blocks `..` traversal and symlink escapes (`SYMLINK_ESCAPE`), LF normalization handles external CRLF/BOM files, and `tempfile` + `sync_all()` + retry backoff protects against Windows file locks.
-- **Self-Healing SQLite WAL:** True `ON CONFLICT(id) DO UPDATE` preserves backlinks across saves, and `PRAGMA quick_check(1)` auto-quarantines and rebuilds corrupt `index.db` files on startup.
+### Local-First AI, Snapshots & MCP
+- **Ask AI & Inline AI**: Streaming Q&A (`@Note`, `@Folder`, `+ Active Note`) and inline diff-preview edits via **Ollama** (local), **OpenAI**, or **Anthropic** with a **Local-Only Lock** and `.nyatatignore` enforcement.
+- **Zstd Snapshots**: Periodic, pre-AI, and pre-delete compressed snapshots with side-by-side line diff and safe restore.
+- **Notion `.zip` Importer**: Converts Notion Markdown + CSV exports, strips UUID suffixes, and rewrites internal links.
+- **`nyatat-mcp` Server**: Stdio Model Context Protocol server exposing 7 vault tools (`search_notes`, `read_note`, `create_note`, `update_note`, `list_tasks`, `get_backlinks`, `list_tree`) to external AI agents.
 
 ---
 
 ## Keyboard Shortcuts
 
-| Action | Windows / Linux | macOS | Scope |
-|---|---|---|---|
-| Command Palette (Search) | `Ctrl+K` | `Cmd+K` | Global in app |
-| Smart Input Modal | `Ctrl+Shift+Space` | `Cmd+Shift+Space` | Global in app |
-| New Note / `Today` Daily Note | `Ctrl+N` / `Ctrl+T` | `Cmd+N` / `Cmd+T` | Global in app |
-| Find / Replace in Note | `Ctrl+F` / `Ctrl+H` | `Cmd+F` / `Cmd+H` | Editor (`Doc` & `Raw`) |
-| Toggle Sidebar / `Doc \| Raw` | `Ctrl+\` / `Ctrl+E` | `Cmd+\` / `Cmd+E` | Global in app |
-| Tab History Back / Forward | `Alt+←` / `Alt+→` | `Cmd+[` / `Cmd+]` | Global in app |
-| Global Quick Capture (OS-wide) | `Ctrl+Alt+N` | `Cmd+Opt+N` | OS-wide |
-| Export PDF (Print) | `Ctrl+P` | `Cmd+P` | Global in app |
-| Task Actions (`New/Nav/Status/Prio/Select`) | `C`, `J`/`K`, `S`, `P`, `X` | `C`, `J`/`K`, `S`, `P`, `X` | `All Tasks` (non-editing) |
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+K` | Command Palette / Full-Text Search |
+| `Ctrl+T` | Open Today's Daily Note |
+| `Ctrl+G` | Open Knowledge Graph |
+| `Ctrl+Shift+Space` | Global Quick Capture (OS-wide) |
+| `Ctrl+\` | Toggle Sidebar |
+| `Ctrl+P` | Export Note to PDF / Print |
+| `Alt+Left` / `Alt+Right` | Navigate Back / Forward |
+| `C` / `J` / `K` / `S` / `P` / `X` | All Tasks: New / Move / Status / Priority / Select |
 
 ---
 
-## Project Structure
+## Architecture
 
 ```text
 Nyatat/
 ├── crates/
-│   ├── nyatat-core/       # Shared Rust core (fs_ops, parser, smart_input, snapshots, db, importer)
-│   └── nyatat-mcp/        # Read-write stdio JSON-RPC 2.0 MCP server sharing nyatat-core
-├── src-tauri/             # Tauri v2 shell, IPC commands, nyatat-asset protocol, AI, watcher, quick capture, tray
-├── src/                   # React 19 + TypeScript + Tailwind v4 + Zustand + Tiptap v3 UI
-└── docs/superpowers/      # Architecture design spec & phased implementation plans
+│   ├── nyatat-core/        # Pure Rust vault engine (parser, SQLite FTS5/graph, Zstd snapshots, Notion importer, smart input)
+│   └── nyatat-mcp/         # Standalone stdio MCP server (7 tools, respects .nyatatignore & symlink guards)
+├── src-tauri/              # Tauri 2 shell, IPC commands, notify watcher, OS tray, reminders & AI streaming
+├── src/                    # React 19 + TypeScript + Zustand + Tiptap + Tailwind CSS v4 frontend
+└── docs/screenshots/       # Showcase screenshots
 ```
 
 ---
@@ -117,44 +99,50 @@ Nyatat/
 ## Getting Started
 
 ### Prerequisites
-- **Rust** `1.97+` (with MSVC build tools on Windows)
-- **Node.js** `24+` and **pnpm** `12+`
-- Tauri v2 OS prerequisites ([Windows WebView2 / macOS Xcode CLT / Linux WebKitGTK](https://v2.tauri.app/start/prerequisites/))
+- **Node.js** 20+ & **pnpm**
+- **Rust** toolchain (`rustup`, `cargo`)
+- **Tauri 2** system dependencies ([Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/))
 
-### Run & Build Locally
-
+### Development
 ```bash
-git clone https://github.com/NaufalSaputraa/Nyatat.git
-cd Nyatat
 pnpm install
-
-# Start desktop app in development mode
 pnpm tauri dev
+```
 
-# Build debug desktop bundle (.exe / .msi / .app / .AppImage)
-pnpm tauri build --debug
+### Build Production Installer & `nyatat-mcp`
+```bash
+pnpm tauri build
+cargo build --release -p nyatat-mcp
+```
+
+### Connect `nyatat-mcp` to an MCP Client
+```json
+{
+  "mcpServers": {
+    "nyatat": {
+      "command": "/path/to/nyatat-mcp",
+      "args": ["--workspace", "/path/to/your/notes"]
+    }
+  }
+}
 ```
 
 ### Verification Suite
-
-```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-pnpm exec tsc --noEmit
-pnpm test
-pnpm run build
-```
-
-Current baseline on `main`: **91 Rust unit & integration tests** + **94 Vitest frontend tests** passing with **0 Clippy warnings** and **0 TypeScript errors**.
+All automated checks pass across Rust and TypeScript (**195 automated tests**):
+- **Frontend (`vitest run`)**: 16 test files, **101 tests passed** (`tsc --noEmit`: 0 errors)
+- **Rust (`cargo test --workspace`)**: **94 tests passed** (`nyatat_core`: 38, `nyatat`: 46, `phase2_integration`: 3, `phase3_integration`: 3, `nyatat_mcp`: 4; `cargo clippy --all-targets -- -D warnings`: 0 warnings)
 
 ---
 
 ## Roadmap
 
-| Phase | Scope | Status |
-|---|---|---|
-| **Phase 1: Daily Driver Core** | Cargo workspace, BYOF guards, Zero-Egress CSP, `nyatat-asset`, SQLite WAL + FTS5, Tiptap v3 block editor, Folder Views (`List \| Table \| Kanban`), `All Tasks`, `Today` Daily Notes, Smart Input Tier 1, 30s Reminders, System Tray | ✅ Complete |
-| **Phase 2: BYOK AI, Snapshots & Graph** | `zstd` Local Snapshots + Diff Restore, `[[Wiki-links]]` + `BacklinksPanel`, `Convert to Task`, BYOK AI streaming (Gemini / OpenAI / Ollama) + OS Keyring + Local-Only Lock, Smart Input Tier 2, Inline `/ai` Diff Preview, Strict Opt-In `Ask AI` + `.nyatatignore` | ✅ Complete |
-| **Phase 3: Power Features, Migration & MCP** | Live 300 ms FS Watcher + `ExternalConflictBanner`, 1-Click Notion ZIP Importer, `nyatat-mcp` stdio server, offline KaTeX + Callouts, `MiniTOC`, Split View, Print PDF, Global Quick Capture (`Ctrl+Alt+N`), Diagnostics Panel | ✅ Complete |
+- [x] **Phase 1**: Local-first `.md` storage, SQLite FTS5 index, Tiptap WYSIWYG + Raw Mode, Wikilinks & Backlinks
+- [x] **Phase 2**: Folder Views (List / Table / Kanban), All Tasks, Daily Notes, Smart Input & Local-First AI
+- [x] **Phase 3**: Split View, Zstd Snapshots, Conflict Banner, Notion `.zip` Importer, `nyatat-mcp` & Health Diagnostics
+- [x] **Phase 4**: Filter & Sort, Custom Kanban Columns, Sidebar Drag & Drop, Knowledge Graph, Task Calendar & Recurring Tasks
 
-See [2026-11-30-nyatat-design.md](docs/superpowers/specs/2026-11-30-nyatat-design.md) for the full architecture specification.
+---
+
+## License
+
+MIT

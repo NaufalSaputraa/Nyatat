@@ -77,6 +77,8 @@ pub struct TaskItem {
     pub priority: Option<Priority>,
     pub due_date: Option<String>,
     pub reminder_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<String>,
     pub tags: Vec<String>,
     pub content_hash: String,
 }
@@ -104,8 +106,37 @@ pub struct SmartInputPreview {
     pub due_date: Option<String>,
     pub reminder_at: Option<String>,
     pub priority: Option<Priority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<String>,
     pub tags: Vec<String>,
     pub target_folder: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphNode {
+    pub id: String,
+    pub rel_path: String,
+    pub title: String,
+    pub folder_path: String,
+    pub icon: Option<String>,
+    pub tags: Vec<String>,
+    pub link_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphEdge {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceGraph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

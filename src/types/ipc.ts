@@ -38,6 +38,8 @@ export type TaskKind = "page" | "inline";
 
 export type Priority = "high" | "medium" | "low";
 
+export type RecurrenceRule = "daily" | "weekdays" | "weekly" | "monthly";
+
 export interface TaskItem {
   kind: TaskKind;
   pageId: string;
@@ -50,6 +52,7 @@ export interface TaskItem {
   priority: Priority | null;
   dueDate: string | null;
   reminderAt: string | null;
+  recurrence?: string | null;
   tags: string[];
   contentHash: string;
 }
@@ -67,8 +70,30 @@ export interface SmartInputPreview {
   dueDate: string | null;
   reminderAt: string | null;
   priority: Priority | null;
+  recurrence?: string | null;
   tags: string[];
   targetFolder: string;
+}
+
+export interface GraphNode {
+  id: string;
+  relPath: string;
+  title: string;
+  folderPath: string;
+  icon: string | null;
+  tags: string[];
+  linkCount: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  kind: string;
+}
+
+export interface WorkspaceGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
 }
 
 export interface SnippetToken {

@@ -30,6 +30,7 @@ const RESERVED_FRONTMATTER_KEYS = new Set([
   "dueDate",
   "due",
   "reminder_at",
+  "recurrence",
   "tags",
 ]);
 
@@ -76,6 +77,7 @@ export function PropertiesPanel({
     frontmatter.due_date ?? frontmatter.dueDate ?? frontmatter.due
   );
   const reminderAt = asString(frontmatter.reminder_at);
+  const recurrence = asString(frontmatter.recurrence);
   const tags = asTags(frontmatter.tags);
 
   const customEntries = Object.entries(frontmatter).filter(
@@ -125,8 +127,14 @@ export function PropertiesPanel({
   };
 
   const hasAnyVisibleProperty =
-    Boolean(status || priority || dueDate || reminderAt || tags.length > 0) ||
-    customEntries.length > 0;
+    Boolean(
+      status ||
+        priority ||
+        dueDate ||
+        reminderAt ||
+        recurrence ||
+        tags.length > 0
+    ) || customEntries.length > 0;
 
   return (
     <section
@@ -210,6 +218,27 @@ export function PropertiesPanel({
               }}
             >
               🔔 {toLocalDatetimeInputValue(reminderAt) || reminderAt}
+            </span>
+          )}
+
+          {recurrence && (
+            <span
+              className="rounded px-1.5 py-0.5 font-medium"
+              style={{
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              ↻{" "}
+              {recurrence === "daily"
+                ? copy.editor.recurrenceDaily
+                : recurrence === "weekdays"
+                  ? copy.editor.recurrenceWeekdays
+                  : recurrence === "weekly"
+                    ? copy.editor.recurrenceWeekly
+                    : recurrence === "monthly"
+                      ? copy.editor.recurrenceMonthly
+                      : recurrence}
             </span>
           )}
 
@@ -352,6 +381,26 @@ export function PropertiesPanel({
                 }
                 patchProps({ reminder_at: utcIso });
               }}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: "var(--text-secondary)" }}>
+              {copy.editor.propRecurrence}
+            </span>
+            <SelectPopover
+              ariaLabel={copy.editor.propRecurrence}
+              value={recurrence}
+              compact
+              minWidth={148}
+              options={[
+                { value: "", label: copy.editor.recurrenceNone },
+                { value: "daily", label: copy.editor.recurrenceDaily },
+                { value: "weekdays", label: copy.editor.recurrenceWeekdays },
+                { value: "weekly", label: copy.editor.recurrenceWeekly },
+                { value: "monthly", label: copy.editor.recurrenceMonthly },
+              ]}
+              onChange={(val) => patchProps({ recurrence: val || null })}
             />
           </div>
 

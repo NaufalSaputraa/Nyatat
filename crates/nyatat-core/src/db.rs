@@ -509,6 +509,7 @@ fn page_task_from_row(
     let is_done = !status.is_empty() && is_status_done(&status);
     let priority = parse_priority_str(extract_frontmatter_string(&fm, &["priority"]).as_deref());
     let due_date = extract_frontmatter_string(&fm, &["due_date", "dueDate", "due"]);
+    let recurrence = extract_frontmatter_string(&fm, &["recurrence"]);
     let tags = extract_frontmatter_tags(&fm);
 
     let item = TaskItem {
@@ -523,6 +524,7 @@ fn page_task_from_row(
         priority,
         due_date,
         reminder_at,
+        recurrence,
         tags,
         content_hash,
     };
@@ -1074,6 +1076,7 @@ impl IndexDb {
                     priority: parse_priority_str(priority_raw.as_deref()),
                     due_date,
                     reminder_at,
+                    recurrence: None,
                     tags,
                     content_hash,
                 });
@@ -1338,6 +1341,98 @@ impl IndexDb {
     pub fn resolve_wikilink(&self, target_raw: &str) -> Result<Option<String>, AppError> {
         let conn = self.lock_conn()?;
         Ok(resolve_target_page(&conn, target_raw)?.map(|(_, rel_path)| rel_path))
+    }
+
+    /// Returns all indexed workspace notes and resolved `[[Wiki-link]]` edges for Graph View.
+    pub fn get_workspace_graph(&self) -> Result<crate::models::WorkspaceGraph, AppError> {
+        let conn = self.lock_conn()?;
+
+        let mut tags_by_page: HashMap<String, Vec<String>> = HashMap::new();
+        {
+            let mut tag_stmt = conn
+                .prepare(
+                    "SELECT page_id, prop_value
+                     FROM page_properties
+                     WHERE lower(prop_key) IN ('tags', 'tag')
+                     ORDER BY lower(prop_value) ASC",
+                )
+                .map_err(map_db_err)?;
+            let tag_rows = tag_stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(map_db_err)?;
+            for row in tag_rows {
+                let (page_id, tag) = row.map_err(map_db_err)?;
+                let entry = tags_by_page.entry(page_id).or_default();
+                if !entry.iter().any(|existing| existing.eq_ignore_ascii_case(&tag)) {
+                    entry.push(tag);
+                }
+            }
+        }
+
+        let mut edges = Vec::new();
+        let mut degree_map: HashMap<String, usize> = HashMap::new();
+        {
+            let mut edge_stmt = conn
+                .prepare(
+                    "SELECT DISTINCT source_page_id, target_page_id
+                     FROM page_links
+                     WHERE target_page_id IS NOT NULL
+                       AND source_page_id != target_page_id",
+                )
+                .map_err(map_db_err)?;
+            let edge_rows = edge_stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(map_db_err)?;
+            for row in edge_rows {
+                let (source, target) = row.map_err(map_db_err)?;
+                *degree_map.entry(source.clone()).or_insert(0) += 1;
+                *degree_map.entry(target.clone()).or_insert(0) += 1;
+                edges.push(crate::models::GraphEdge {
+                    source,
+                    target,
+                    kind: "wikilink".to_string(),
+                });
+            }
+        }
+
+        let mut nodes = Vec::new();
+        {
+            let mut node_stmt = conn
+                .prepare(
+                    "SELECT id, rel_path, title, folder_path, icon
+                     FROM pages
+                     WHERE lower(rel_path) NOT LIKE 'templates/%'
+                     ORDER BY lower(title) ASC, rel_path ASC",
+                )
+                .map_err(map_db_err)?;
+            let node_rows = node_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                    ))
+                })
+                .map_err(map_db_err)?;
+            for row in node_rows {
+                let (id, rel_path, title, folder_path, icon) = row.map_err(map_db_err)?;
+                let tags = tags_by_page.remove(&id).unwrap_or_default();
+                let link_count = degree_map.get(&id).copied().unwrap_or(0);
+                nodes.push(crate::models::GraphNode {
+                    id,
+                    rel_path,
+                    title,
+                    folder_path,
+                    icon,
+                    tags,
+                    link_count,
+                });
+            }
+        }
+
+        Ok(crate::models::WorkspaceGraph { nodes, edges })
     }
 }
 
@@ -1819,5 +1914,54 @@ mod tests {
         db.delete_page_by_rel_path("Work/Sprint.md").unwrap();
         assert!(db.search_notes("Sprint", None, None, 10).unwrap().is_empty());
         assert_eq!(db.get_indexed_mtimes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_get_workspace_graph_returns_nodes_and_deduped_edges() {
+        let dir = tempdir().unwrap();
+        let (db, _) = IndexDb::open_or_recover(&dir.path().join("index.db")).unwrap();
+
+        let alpha_raw = "---\ntitle: Alpha\ntags: [work]\n---\nSee [[Beta]].\nAlso [[Beta#Details]].\n";
+        let beta_raw = "---\ntitle: Beta\ntags: [work, design]\n---\nStandalone target.\n";
+        let tpl_raw = "---\ntitle: Meeting\n---\nTemplate note.\n";
+
+        let alpha_id = db
+            .upsert_page(
+                "Projects/Alpha.md",
+                10,
+                alpha_raw.len() as i64,
+                &sha256_hex(alpha_raw),
+                &parse_note_content("Projects/Alpha.md", alpha_raw),
+                false,
+            )
+            .unwrap();
+        let beta_id = db
+            .upsert_page(
+                "Projects/Beta.md",
+                10,
+                beta_raw.len() as i64,
+                &sha256_hex(beta_raw),
+                &parse_note_content("Projects/Beta.md", beta_raw),
+                false,
+            )
+            .unwrap();
+        db.upsert_page(
+            "Templates/Meeting.md",
+            10,
+            tpl_raw.len() as i64,
+            &sha256_hex(tpl_raw),
+            &parse_note_content("Templates/Meeting.md", tpl_raw),
+            false,
+        )
+        .unwrap();
+
+        let graph = db.get_workspace_graph().unwrap();
+        assert_eq!(graph.nodes.len(), 2);
+        assert_eq!(graph.edges.len(), 1);
+        assert_eq!(graph.edges[0].source, alpha_id);
+        assert_eq!(graph.edges[0].target, beta_id);
+        assert_eq!(graph.edges[0].kind, "wikilink");
+        assert_eq!(graph.nodes.iter().find(|n| n.id == alpha_id).unwrap().link_count, 1);
+        assert_eq!(graph.nodes.iter().find(|n| n.id == beta_id).unwrap().link_count, 1);
     }
 }

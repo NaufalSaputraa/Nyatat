@@ -171,6 +171,7 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
             due_date: None,
             reminder_at: None,
             priority: None,
+            recurrence: None,
             tags: Vec::new(),
             target_folder: "Tasks".to_string(),
         };
@@ -183,6 +184,7 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
     let mut has_reminder_keyword = false;
     let mut parsed_date: Option<NaiveDate> = None;
     let mut parsed_time: Option<NaiveTime> = None;
+    let mut parsed_recurrence: Option<String> = None;
     let mut priority: Option<Priority> = None;
     let mut tags: Vec<String> = Vec::new();
     let mut seen_tags = HashSet::new();
@@ -197,6 +199,36 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
         // 1. Reminder keywords
         if matches!(lower.as_str(), "ingatkan" | "remind" | "reminder" | "alarm") {
             has_reminder_keyword = true;
+            i += 1;
+            continue;
+        }
+
+        // 1.5 Recurrence phrases (ID + EN)
+        if matches!(lower.as_str(), "setiap" | "tiap" | "every") && i + 1 < tokens.len() {
+            let next_lower = tokens[i + 1].to_ascii_lowercase();
+            let matched_rule = match next_lower.as_str() {
+                "hari" | "day" => Some("daily"),
+                "minggu" | "pekan" | "week" => Some("weekly"),
+                "bulan" | "month" => Some("monthly"),
+                "weekday" | "weekdays" => Some("weekdays"),
+                _ => None,
+            };
+            if let Some(rule) = matched_rule {
+                parsed_recurrence = Some(rule.to_string());
+                i += 2;
+                continue;
+            }
+        }
+        if lower == "hari"
+            && i + 1 < tokens.len()
+            && tokens[i + 1].eq_ignore_ascii_case("kerja")
+        {
+            parsed_recurrence = Some("weekdays".to_string());
+            i += 2;
+            continue;
+        }
+        if matches!(lower.as_str(), "daily" | "weekly" | "monthly" | "weekdays") {
+            parsed_recurrence = Some(lower.clone());
             i += 1;
             continue;
         }
@@ -365,6 +397,7 @@ pub fn parse_smart_input(input: &str, now_local: DateTime<Local>) -> SmartInputP
         due_date,
         reminder_at,
         priority,
+        recurrence: parsed_recurrence,
         tags,
         target_folder,
     }
@@ -460,5 +493,26 @@ mod tests {
             preview.title,
             "Check +999999999999d and +999999999999999999999d"
         );
+    }
+
+    #[test]
+    fn test_smart_input_parses_recurrence_id_and_en() {
+        let now = Local.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+
+        let kos = parse_smart_input(
+            "ingatkan bayar kos setiap bulan besok jam 09:00 !!! #keuangan",
+            now,
+        );
+        assert_eq!(kos.title, "Bayar kos");
+        assert_eq!(kos.recurrence.as_deref(), Some("monthly"));
+        assert_eq!(kos.due_date.as_deref(), Some("2026-12-02"));
+
+        let standup = parse_smart_input("Standup team weekdays 9am", now);
+        assert_eq!(standup.title, "Standup team");
+        assert_eq!(standup.recurrence.as_deref(), Some("weekdays"));
+
+        let review = parse_smart_input("Weekly review setiap minggu", now);
+        assert_eq!(review.title, "Review");
+        assert_eq!(review.recurrence.as_deref(), Some("weekly"));
     }
 }

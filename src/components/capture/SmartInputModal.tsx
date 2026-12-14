@@ -8,6 +8,7 @@ import {
   Flag,
   Folder,
   Hash,
+  Repeat,
   Sparkles,
   X,
 } from "lucide-react";
@@ -855,6 +856,43 @@ export function SmartInputModal({
                   <Folder className="h-3 w-3" aria-hidden="true" />
                   <span>@{preview.targetFolder}</span>
                 </button>
+
+                {preview.recurrence && (
+                  <button
+                    type="button"
+                    data-testid="smart-input-recurrence-chip"
+                    onClick={() => {
+                      const order = ["daily", "weekdays", "weekly", "monthly"];
+                      const idx = order.indexOf(preview.recurrence ?? "");
+                      const next =
+                        idx >= 0 && idx < order.length - 1
+                          ? order[idx + 1]
+                          : null;
+                      setPreview((prev) =>
+                        prev ? { ...prev, recurrence: next } : prev
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                    style={{
+                      borderColor: "var(--accent)",
+                      backgroundColor: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    <Repeat className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {preview.recurrence === "daily"
+                        ? copy.editor.recurrenceDaily
+                        : preview.recurrence === "weekdays"
+                          ? copy.editor.recurrenceWeekdays
+                          : preview.recurrence === "weekly"
+                            ? copy.editor.recurrenceWeekly
+                            : preview.recurrence === "monthly"
+                              ? copy.editor.recurrenceMonthly
+                              : preview.recurrence}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {editingDate && (

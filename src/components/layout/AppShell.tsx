@@ -22,6 +22,7 @@ import { NotionImportModal } from "../modals/NotionImportModal";
 import { Sidebar } from "../sidebar/Sidebar";
 import { DailyNoteView } from "../views/DailyNoteView";
 import { FolderViewContainer } from "../views/FolderViewContainer";
+import { GraphView } from "../views/GraphView";
 import { VirtualAllTasksView } from "../views/VirtualAllTasksView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SidePeekDrawer } from "./SidePeekDrawer";
@@ -169,6 +170,14 @@ export function AppShell({
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey &&
+        event.key.toLowerCase() === "g"
+      ) {
+        event.preventDefault();
+        useWorkspaceStore.getState().openGraphTab();
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
         event.key.toLowerCase() === "p"
       ) {
         event.preventDefault();
@@ -225,6 +234,10 @@ export function AppShell({
           title={tab.title}
         />
       );
+    }
+
+    if (tab.kind === "graph") {
+      return <GraphView />;
     }
 
     return <VirtualAllTasksView showToast={false} />;

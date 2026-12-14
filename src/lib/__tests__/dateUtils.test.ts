@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeNextOccurrenceDate,
   fromLocalDatetimeInputValue,
+  shiftReminderIso,
   toLocalDatetimeInputValue,
 } from "../dateUtils";
 
@@ -38,5 +40,15 @@ describe("dateUtils UTC <-> datetime-local conversion", () => {
     expect(fromLocalDatetimeInputValue("not-a-date")).toBeNull();
     expect(fromLocalDatetimeInputValue("2026-02-30T10:00")).toBeNull();
     expect(fromLocalDatetimeInputValue("2026-13-01T10:00")).toBeNull();
+  });
+
+  it("computes next occurrence dates for daily, weekdays, weekly, and monthly rules", () => {
+    expect(computeNextOccurrenceDate("2026-12-09", "daily")).toBe("2026-12-10");
+    expect(computeNextOccurrenceDate("2026-12-11", "weekdays")).toBe("2026-12-14");
+    expect(computeNextOccurrenceDate("2026-12-09", "weekly")).toBe("2026-12-16");
+    expect(computeNextOccurrenceDate("2026-01-31", "monthly")).toBe("2026-02-28");
+
+    const shifted = shiftReminderIso("2026-12-09T02:00:00Z", "2026-12-16");
+    expect(shifted).toBe("2026-12-16T02:00:00.000Z");
   });
 });

@@ -1,5 +1,5 @@
 use nyatat_core::error::AppError;
-use nyatat_core::models::{BacklinkItem, SearchHit};
+use nyatat_core::models::{BacklinkItem, SearchHit, WorkspaceGraph};
 use serde::{Deserialize, Serialize};
 
 use crate::state::{ensure_main_window, run_blocking, AppState, WorkspaceState};
@@ -39,6 +39,10 @@ pub fn resolve_wikilink_impl(
     Ok(rel.map(|rel_path| ResolvedWikilink { rel_path }))
 }
 
+pub fn get_workspace_graph_impl(ws: &WorkspaceState) -> Result<WorkspaceGraph, AppError> {
+    ws.db.get_workspace_graph()
+}
+
 #[tauri::command]
 pub async fn search_notes(
     window: tauri::WebviewWindow,
@@ -76,6 +80,16 @@ pub async fn resolve_wikilink(
     ensure_main_window(&window)?;
     let ws = state.active_workspace()?;
     run_blocking(move || resolve_wikilink_impl(&ws, &target_raw)).await
+}
+
+#[tauri::command]
+pub async fn get_workspace_graph(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<WorkspaceGraph, AppError> {
+    ensure_main_window(&window)?;
+    let ws = state.active_workspace()?;
+    run_blocking(move || get_workspace_graph_impl(&ws)).await
 }
 
 #[cfg(test)]

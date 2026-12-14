@@ -15,6 +15,7 @@ import {
   Folder,
   Monitor,
   Moon,
+  Network,
   PanelLeft,
   Printer,
   Search,
@@ -64,6 +65,8 @@ function TabIcon({ kind }: { kind: TabKind }) {
       return <CalendarDays className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
     case "all-tasks":
       return <CheckSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
+    case "graph":
+      return <Network className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
     case "folder":
       return <Folder className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
     default:
@@ -395,7 +398,11 @@ export function TopBar({
                 {tabs.map((tab) => {
                   const isActive = tab.id === activeTabId;
                   const tabTitle =
-                    tab.kind === "all-tasks" ? copy.sidebar.allTasks : tab.title;
+                    tab.kind === "all-tasks"
+                      ? copy.sidebar.allTasks
+                      : tab.kind === "graph"
+                        ? copy.sidebar.graph
+                        : tab.title;
                   return (
                     <div
                       key={tab.id}

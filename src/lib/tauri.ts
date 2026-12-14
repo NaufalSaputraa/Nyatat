@@ -36,6 +36,7 @@ import type {
   TemplateInfo,
   ToggleTaskResult,
   WorkspaceConfig,
+  WorkspaceGraph,
   WorkspaceInfo,
 } from "../types/ipc";
 
@@ -250,6 +251,10 @@ export async function resolveWikilink(
   targetRaw: string
 ): Promise<ResolvedWikilink | null> {
   return invoke<ResolvedWikilink | null>("resolve_wikilink", { targetRaw });
+}
+
+export async function getWorkspaceGraph(): Promise<WorkspaceGraph> {
+  return invoke<WorkspaceGraph>("get_workspace_graph");
 }
 
 export async function convertToTask(

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Kanban, List, Table2 } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
@@ -9,9 +9,13 @@ import { KanbanBoard } from "./KanbanBoard";
 import { VirtualTableView } from "./VirtualTableView";
 import {
   DEFAULT_KANBAN_COLUMNS,
+  EMPTY_TASK_FILTER,
   NewNoteTemplatePicker,
   PrioritySignalIcon,
   StatusRingIcon,
+  TaskFilterBar,
+  extractAvailableTags,
+  filterTaskItems,
   getLocalIsoDate,
   getTaskItemKey,
   normalizeDateKey,
@@ -55,6 +59,13 @@ export function FolderViewContainer({
     folderViewConfig?.kanbanColumns && folderViewConfig.kanbanColumns.length > 0
       ? folderViewConfig.kanbanColumns
       : DEFAULT_KANBAN_COLUMNS;
+
+  const [filter, setFilter] = useState(EMPTY_TASK_FILTER);
+  const availableTags = useMemo(() => extractAvailableTags(items), [items]);
+  const filteredItems = useMemo(
+    () => filterTaskItems(items, filter),
+    [filter, items]
+  );
 
   useEffect(() => {
     void loadFolderItems(folderRelPath).catch(() => undefined);
@@ -173,15 +184,33 @@ export function FolderViewContainer({
         </div>
       </header>
 
+      {items.length > 0 && (
+        <TaskFilterBar
+          filter={filter}
+          availableTags={availableTags}
+          copy={copy}
+          onChange={setFilter}
+        />
+      )}
+
       {isLoading && items.length === 0 ? (
         <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
           {copy.sidePeek.loading}
         </p>
       ) : activeView === "table" ? (
-        <VirtualTableView items={items} kanbanColumns={kanbanColumns} />
+        <VirtualTableView items={filteredItems} kanbanColumns={kanbanColumns} />
       ) : activeView === "kanban" ? (
-        <KanbanBoard items={items} columns={kanbanColumns} />
-      ) : items.length === 0 ? (
+        <KanbanBoard
+          items={filteredItems}
+          columns={kanbanColumns}
+          onUpdateColumns={(nextCols) =>
+            void setFolderView(folderRelPath, {
+              view: activeView,
+              kanbanColumns: nextCols,
+            })
+          }
+        />
+      ) : filteredItems.length === 0 ? (
         <div
           className="flex flex-1 items-center justify-center rounded-xl border border-dashed p-8 text-sm"
           style={{
@@ -201,7 +230,7 @@ export function FolderViewContainer({
           }}
         >
           <ul className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
-            {items.map((item) => {
+            {filteredItems.map((item) => {
               const dateKey = normalizeDateKey(item.dueDate);
               const isOverdue = Boolean(
                 dateKey && !item.isDone && dateKey < todayStr

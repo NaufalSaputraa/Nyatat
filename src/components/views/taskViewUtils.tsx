@@ -4,8 +4,10 @@ import {
   type Rect,
   type Virtualizer,
 } from "@tanstack/react-virtual";
-import { FilePlus2, FileText } from "lucide-react";
+import { FilePlus2, FileText, Search, X } from "lucide-react";
+import { SelectPopover } from "../ui/SelectPopover";
 import type { Translations } from "../../i18n/en";
+import { computeNextOccurrenceDate, shiftReminderIso } from "../../lib/dateUtils";
 import { isTaskStatusDone } from "../../lib/taskUtils";
 import {
   listTemplates,
@@ -168,6 +170,28 @@ export async function toggleOrCycleTaskStatus(
   }
 
   const nextStatus = getNextStatus(item.status, columns);
+  const recurrence = item.recurrence?.trim();
+  if (!item.isDone && isTaskStatusDone(nextStatus) && recurrence) {
+    const nextDue = computeNextOccurrenceDate(
+      item.dueDate,
+      recurrence,
+      getLocalIsoDate()
+    );
+    const nextReminder = shiftReminderIso(item.reminderAt, nextDue);
+    const patch: Record<string, unknown> = {
+      status: "To Do",
+      due_date: nextDue,
+      ...(nextReminder ? { reminder_at: nextReminder } : {}),
+    };
+    const res = await store.updateTaskProperties(item.relPath, patch, {
+      label: `↻ ${item.title} → ${nextDue}`,
+    });
+    if (res === null) {
+      await ipcUpdateNoteProperties(item.relPath, patch, item.contentHash);
+    }
+    return;
+  }
+
   const res = await store.updateTaskProperties(item.relPath, {
     status: nextStatus,
   });
@@ -534,6 +558,166 @@ export function NewNoteTemplatePicker({
             )}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+export interface TaskFilterState {
+  query: string;
+  priority: Priority | "all";
+  tag: string | null;
+}
+
+export const EMPTY_TASK_FILTER: TaskFilterState = {
+  query: "",
+  priority: "all",
+  tag: null,
+};
+
+export function hasActiveTaskFilter(filter: TaskFilterState): boolean {
+  return Boolean(
+    filter.query.trim() || filter.priority !== "all" || filter.tag
+  );
+}
+
+export function extractAvailableTags(items: TaskItem[]): string[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    for (const rawTag of item.tags) {
+      const tag = rawTag.trim();
+      if (!tag) continue;
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([tag]) => tag);
+}
+
+export function filterTaskItems(
+  items: TaskItem[],
+  filter: TaskFilterState
+): TaskItem[] {
+  const query = filter.query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (filter.priority !== "all" && item.priority !== filter.priority) {
+      return false;
+    }
+    if (filter.tag && !item.tags.includes(filter.tag)) {
+      return false;
+    }
+    if (query) {
+      const inTitle = item.title.toLowerCase().includes(query);
+      const inPath = item.relPath.toLowerCase().includes(query);
+      const inTags = item.tags.some((t) => t.toLowerCase().includes(query));
+      if (!inTitle && !inPath && !inTags) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+interface TaskFilterBarProps {
+  filter: TaskFilterState;
+  availableTags: string[];
+  copy: Translations;
+  onChange: (next: TaskFilterState) => void;
+}
+
+export function TaskFilterBar({
+  filter,
+  availableTags,
+  copy,
+  onChange,
+}: TaskFilterBarProps) {
+  const active = hasActiveTaskFilter(filter);
+  const priorityOptions: Array<{ value: Priority | "all"; label: string }> = [
+    { value: "all", label: copy.views.filterAllPriorities },
+    { value: "high", label: copy.editor.priorityHigh },
+    { value: "medium", label: copy.editor.priorityMedium },
+    { value: "low", label: copy.editor.priorityLow },
+  ];
+
+  return (
+    <div
+      data-testid="task-filter-bar"
+      className="flex flex-wrap items-center gap-2"
+    >
+      <div className="relative min-w-[180px] flex-1 sm:max-w-[260px]">
+        <Search
+          className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
+          style={{ color: "var(--text-secondary)" }}
+          aria-hidden="true"
+        />
+        <input
+          type="search"
+          value={filter.query}
+          onChange={(e) => onChange({ ...filter, query: e.target.value })}
+          placeholder={copy.views.filterPlaceholder}
+          aria-label={copy.views.filterPlaceholder}
+          className="h-7 w-full rounded-lg border pr-2.5 pl-8 text-xs outline-none transition-colors focus:border-[var(--accent)]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-card)",
+            color: "var(--text-primary)",
+          }}
+        />
+      </div>
+
+      <SelectPopover
+        ariaLabel={copy.views.colPriority}
+        value={filter.priority}
+        options={priorityOptions}
+        compact
+        minWidth={136}
+        onChange={(nextPriority) =>
+          onChange({ ...filter, priority: nextPriority as Priority | "all" })
+        }
+      />
+
+      {availableTags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          {availableTags.map((tag) => {
+            const selected = filter.tag === tag;
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={selected}
+                onClick={() =>
+                  onChange({ ...filter, tag: selected ? null : tag })
+                }
+                className="inline-flex h-6 items-center rounded-md border px-2 text-[11px] font-medium transition-colors"
+                style={{
+                  borderColor: selected
+                    ? "var(--accent)"
+                    : "var(--border-subtle)",
+                  backgroundColor: selected
+                    ? "var(--accent-soft)"
+                    : "var(--bg-card)",
+                  color: selected ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                #{tag}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {active && (
+        <button
+          type="button"
+          onClick={() => onChange(EMPTY_TASK_FILTER)}
+          className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+          <span>{copy.views.clearFilters}</span>
+        </button>
       )}
     </div>
   );

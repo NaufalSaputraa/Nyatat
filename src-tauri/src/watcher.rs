@@ -1058,6 +1058,7 @@ mod tests {
                 due_date: None,
                 reminder_at: None,
                 priority: Some(Priority::Low),
+                recurrence: None,
                 tags: Vec::new(),
                 target_folder: "Tasks".to_string(),
             }],

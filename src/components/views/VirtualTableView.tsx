@@ -1,5 +1,6 @@
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { en } from "../../i18n/en";
 import { id } from "../../i18n/id";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -35,8 +36,51 @@ export function VirtualTableView({
   const parentRef = useRef<HTMLDivElement>(null);
   const todayStr = getLocalIsoDate();
 
+  const [sortCol, setSortCol] = useState<
+    "title" | "status" | "priority" | "dueDate" | null
+  >(null);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+
+  const handleToggleSort = (col: "title" | "status" | "priority" | "dueDate") => {
+    if (sortCol !== col) {
+      setSortCol(col);
+      setSortDir("asc");
+    } else if (sortDir === "asc") {
+      setSortDir("desc");
+    } else {
+      setSortCol(null);
+    }
+  };
+
+  const sortedItems = useMemo(() => {
+    if (!sortCol) return items;
+    const priorityRank = (p: TaskItem["priority"]): number => {
+      if (p === "high") return 0;
+      if (p === "medium") return 1;
+      if (p === "low") return 2;
+      return 3;
+    };
+    const next = [...items];
+    next.sort((a, b) => {
+      let cmp = 0;
+      if (sortCol === "title") {
+        cmp = a.title.localeCompare(b.title);
+      } else if (sortCol === "status") {
+        cmp = a.status.localeCompare(b.status);
+      } else if (sortCol === "priority") {
+        cmp = priorityRank(a.priority) - priorityRank(b.priority);
+      } else if (sortCol === "dueDate") {
+        const da = normalizeDateKey(a.dueDate) ?? "9999-12-31";
+        const db = normalizeDateKey(b.dueDate) ?? "9999-12-31";
+        cmp = da.localeCompare(db);
+      }
+      return sortDir === "asc" ? cmp : -cmp;
+    });
+    return next;
+  }, [items, sortCol, sortDir]);
+
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: sortedItems.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 48,
     overscan: 8,
@@ -85,10 +129,42 @@ export function VirtualTableView({
             color: "var(--text-secondary)",
           }}
         >
-          <span>{copy.views.colTitle}</span>
-          <span>{copy.views.colStatus}</span>
-          <span>{copy.views.colPriority}</span>
-          <span>{copy.views.colDueDate}</span>
+          {(
+            [
+              ["title", copy.views.colTitle],
+              ["status", copy.views.colStatus],
+              ["priority", copy.views.colPriority],
+              ["dueDate", copy.views.colDueDate],
+            ] as const
+          ).map(([colKey, label]) => {
+            const active = sortCol === colKey;
+            return (
+              <button
+                key={colKey}
+                type="button"
+                onClick={() => handleToggleSort(colKey)}
+                aria-label={`${label} (${
+                  active
+                    ? sortDir === "asc"
+                      ? copy.views.sortAsc
+                      : copy.views.sortDesc
+                    : copy.views.sortAsc
+                })`}
+                className="inline-flex items-center gap-1 text-left transition-colors hover:text-[var(--text-primary)]"
+                style={{
+                  color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                }}
+              >
+                <span>{label}</span>
+                {active &&
+                  (sortDir === "asc" ? (
+                    <ArrowUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ArrowDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  ))}
+              </button>
+            );
+          })}
           <span>{copy.views.colTags}</span>
         </div>
 
@@ -106,7 +182,7 @@ export function VirtualTableView({
           }}
         >
           {virtualizer.getVirtualItems().map((virtualRow) => {
-            const item = items[virtualRow.index];
+            const item = sortedItems[virtualRow.index];
             const key = getTaskItemKey(item);
             const dateKey = normalizeDateKey(item.dueDate);
             const isOverdue = Boolean(dateKey && !item.isDone && dateKey < todayStr);

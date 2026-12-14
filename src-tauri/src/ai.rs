@@ -1231,6 +1231,7 @@ pub fn parse_tier2_json_response(
             due_date,
             reminder_at,
             priority,
+            recurrence: None,
             tags,
             target_folder,
         });

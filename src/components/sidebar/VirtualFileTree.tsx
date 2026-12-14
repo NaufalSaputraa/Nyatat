@@ -60,6 +60,7 @@ export function VirtualFileTree() {
     renameFolderAndRefresh,
     deleteFolderAndCleanup,
     handleNoteRenamed,
+    moveTreeNode,
   } = useWorkspaceStore();
 
   const documentsByPath = useEditorStore((s) => s.documentsByPath);
@@ -67,6 +68,9 @@ export function VirtualFileTree() {
   const parentRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [draggingRelPath, setDraggingRelPath] = useState<string | null>(null);
 
   const [menuNode, setMenuNode] = useState<FileTreeNode | null>(null);
   const [menuCoords, setMenuCoords] = useState<{
@@ -223,6 +227,8 @@ export function VirtualFileTree() {
 
           const isRenaming = renamingNode?.relPath === node.relPath;
           const isMenuOpen = menuNode?.relPath === node.relPath;
+          const isDropTarget = node.isDir && dragOverFolder === node.relPath;
+          const isDragging = draggingRelPath === node.relPath;
 
           return (
             <div
@@ -230,6 +236,78 @@ export function VirtualFileTree() {
               role="treeitem"
               aria-expanded={node.isDir ? isExpanded : undefined}
               aria-selected={isActive}
+              draggable={!isRenaming}
+              onDragStart={(e) => {
+                if (isRenaming) {
+                  e.preventDefault();
+                  return;
+                }
+                setDraggingRelPath(node.relPath);
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData(
+                  "application/x-nyatat-node",
+                  JSON.stringify({ relPath: node.relPath, isDir: node.isDir })
+                );
+                e.dataTransfer.setData("text/plain", node.relPath);
+              }}
+              onDragEnd={() => {
+                setDraggingRelPath(null);
+                setDragOverFolder(null);
+              }}
+              onDragOver={
+                node.isDir
+                  ? (e) => {
+                      if (!e.dataTransfer.types.includes("application/x-nyatat-node")) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dragOverFolder !== node.relPath) {
+                        setDragOverFolder(node.relPath);
+                      }
+                    }
+                  : undefined
+              }
+              onDragLeave={
+                node.isDir
+                  ? () => {
+                      if (dragOverFolder === node.relPath) {
+                        setDragOverFolder(null);
+                      }
+                    }
+                  : undefined
+              }
+              onDrop={
+                node.isDir
+                  ? (e) => {
+                      e.preventDefault();
+                      setDragOverFolder(null);
+                      const raw = e.dataTransfer.getData("application/x-nyatat-node");
+                      if (!raw) return;
+                      try {
+                        const payload = JSON.parse(raw) as {
+                          relPath: string;
+                          isDir: boolean;
+                        };
+                        if (
+                          !payload.relPath ||
+                          payload.relPath === node.relPath ||
+                          (payload.isDir &&
+                            node.relPath.startsWith(`${payload.relPath}/`))
+                        ) {
+                          return;
+                        }
+                        void moveTreeNode(
+                          payload.relPath,
+                          node.relPath,
+                          payload.isDir
+                        );
+                      } catch {
+                        // Ignore malformed drag payload
+                      }
+                    }
+                  : undefined
+              }
               onContextMenu={(e) => {
                 e.preventDefault();
                 setConfirmDeleteRelPath(null);
@@ -243,8 +321,16 @@ export function VirtualFileTree() {
                 height: `${virtualRow.size}px`,
                 transform: `translateY(${virtualRow.start}px)`,
                 paddingLeft: `${8 + depth * 14}px`,
-                backgroundColor: isActive ? "var(--bg-active)" : "transparent",
+                backgroundColor: isDropTarget
+                  ? "var(--accent-soft)"
+                  : isActive
+                    ? "var(--bg-active)"
+                    : "transparent",
                 color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
+                boxShadow: isDropTarget
+                  ? "inset 0 0 0 1px var(--accent)"
+                  : undefined,
+                opacity: isDragging ? 0.55 : 1,
                 zIndex: isMenuOpen ? 30 : 1,
               }}
               className="nyatat-btn group flex items-center gap-1 rounded-md pr-1 text-[13px] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"

@@ -125,6 +125,12 @@ fn build_capture_frontmatter(
             serde_json::Value::String(priority_str(prio).to_string()),
         );
     }
+    if let Some(rec) = item.recurrence.as_deref().filter(|s| !s.is_empty()) {
+        fm.insert(
+            "recurrence".to_string(),
+            serde_json::Value::String(rec.to_string()),
+        );
+    }
     if !item.tags.is_empty() {
         fm.insert(
             "tags".to_string(),
@@ -295,6 +301,7 @@ pub fn convert_to_task_impl(
         due_date: inline_task.due_date.clone(),
         reminder_at: inline_task.reminder_at.clone(),
         priority: inline_task.priority,
+        recurrence: None,
         tags: inline_task.tags.clone(),
         target_folder: "Tasks".to_string(),
     };
@@ -476,6 +483,7 @@ mod tests {
             due_date: Some("2026-12-02".to_string()),
             reminder_at: None,
             priority: Some(Priority::High),
+            recurrence: None,
             tags: vec!["keuangan".to_string()],
             target_folder: "Tasks".to_string(),
         };
@@ -529,6 +537,7 @@ mod tests {
             due_date: None,
             reminder_at: None,
             priority: None,
+            recurrence: None,
             tags: Vec::new(),
             target_folder: "Inbox".to_string(),
         };
@@ -538,6 +547,7 @@ mod tests {
             due_date: None,
             reminder_at: None,
             priority: None,
+            recurrence: None,
             tags: vec!["idea".to_string()],
             target_folder: "Daily".to_string(),
         };
@@ -547,6 +557,7 @@ mod tests {
             due_date: Some("2026-12-02".to_string()),
             reminder_at: Some("2026-12-02T09:00:00Z".to_string()),
             priority: None,
+            recurrence: None,
             tags: Vec::new(),
             target_folder: "Tasks".to_string(),
         };

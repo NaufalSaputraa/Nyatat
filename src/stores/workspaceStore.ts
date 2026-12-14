@@ -11,6 +11,7 @@ import {
   openDailyNote,
   openWorkspace,
   renameFolder,
+  renameNote,
   saveNote,
   saveWorkspaceConfig,
 } from "../lib/tauri";
@@ -27,7 +28,7 @@ import { useTaskStore } from "./taskStore";
 export type ThemeMode = "light" | "dark" | "system";
 export type LanguageCode = "id" | "en";
 
-export type TabKind = "note" | "folder" | "all-tasks" | "today";
+export type TabKind = "note" | "folder" | "all-tasks" | "today" | "graph";
 
 export interface WorkspaceTab {
   id: string;
@@ -73,6 +74,7 @@ interface WorkspaceState {
   openNoteTab: (relPath: string, title?: string) => Promise<NoteDocument>;
   openFolderTab: (folderRelPath: string, title?: string) => void;
   openAllTasksTab: () => void;
+  openGraphTab: () => void;
   openTodayTab: (date?: string) => Promise<NoteDocument>;
   activateTab: (tabId: string) => Promise<void>;
   closeTab: (tabId: string) => Promise<void>;
@@ -96,6 +98,7 @@ interface WorkspaceState {
   createFolderAndRefresh: (parentRelPath: string, folderName: string) => Promise<string>;
   deleteNoteAndCleanup: (relPath: string) => Promise<void>;
   renameFolderAndRefresh: (oldRelPath: string, newRelPath: string) => Promise<void>;
+  moveTreeNode: (oldRelPath: string, targetFolderRelPath: string, isDir: boolean) => Promise<void>;
   deleteFolderAndCleanup: (relPath: string) => Promise<void>;
   handleNoteRenamed: (oldRelPath: string, newRelPath: string, newTitle?: string) => void;
   reset: () => void;
@@ -185,6 +188,8 @@ function makeTabId(entry: NavHistoryEntry): string {
       return `today:${entry.date ?? "today"}`;
     case "all-tasks":
       return "all-tasks";
+    case "graph":
+      return "graph";
   }
 }
 
@@ -575,6 +580,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
       );
     },
 
+    openGraphTab: () => {
+      pushOrActivateEntry(
+        {
+          kind: "graph",
+          title: get().language === "id" ? "Grafik" : "Graph",
+        },
+        true
+      );
+    },
+
     openTodayTab: async (date) => {
       const targetDate = date ?? todayIsoDate();
       const doc = await openDailyNote(targetDate);
@@ -820,6 +835,37 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => {
           splitPanePath: state.splitPanePath === relPath ? null : state.splitPanePath,
         };
       });
+      await get().refreshTree().catch(() => undefined);
+      void useTaskStore.getState().loadAllTasks().catch(() => undefined);
+    },
+
+    moveTreeNode: async (oldRelPath, targetFolderRelPath, isDir) => {
+      const cleanOld = oldRelPath.trim().replace(/^\/+|\/+$/g, "");
+      const cleanTargetFolder = targetFolderRelPath.trim().replace(/^\/+|\/+$/g, "");
+      if (!cleanOld) return;
+
+      const leafName = cleanOld.split("/").pop() ?? cleanOld;
+      const newRelPath = cleanTargetFolder
+        ? `${cleanTargetFolder}/${leafName}`
+        : leafName;
+
+      if (newRelPath === cleanOld) return;
+      if (isDir) {
+        if (
+          cleanTargetFolder === cleanOld ||
+          cleanTargetFolder.startsWith(`${cleanOld}/`)
+        ) {
+          return;
+        }
+        await get().renameFolderAndRefresh(cleanOld, newRelPath);
+        return;
+      }
+
+      const editorStore = useEditorStore.getState();
+      await editorStore.flushPendingSave(cleanOld).catch(() => undefined);
+      const res = await renameNote(cleanOld, newRelPath);
+      editorStore.renameDocumentPath(cleanOld, res.newRelPath);
+      get().handleNoteRenamed(cleanOld, res.newRelPath);
       await get().refreshTree().catch(() => undefined);
       void useTaskStore.getState().loadAllTasks().catch(() => undefined);
     },

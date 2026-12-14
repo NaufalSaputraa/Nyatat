@@ -8,6 +8,7 @@ import {
   FolderSync,
   Monitor,
   Moon,
+  Network,
   Pin,
   Plus,
   Settings,
@@ -44,7 +45,9 @@ export function Sidebar({
     openWorkspaceAt,
     openTodayTab,
     openAllTasksTab,
+    openGraphTab,
     openNoteTab,
+    moveTreeNode,
     createAndOpenNote,
     createFolderAndRefresh,
     cycleTheme,
@@ -56,6 +59,7 @@ export function Sidebar({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [rootDropActive, setRootDropActive] = useState(false);
 
   const themeLabel =
     theme === "dark"
@@ -216,6 +220,37 @@ export function Sidebar({
           </button>
         </Tooltip>
 
+        <Tooltip
+          label={copy.sidebar.graph}
+          description={copy.sidebar.graphDesc}
+          shortcut="Ctrl+G"
+          side="right"
+        >
+          <button
+            type="button"
+            onClick={openGraphTab}
+            className="nyatat-btn relative flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] font-medium hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor:
+                activeTab?.kind === "graph" ? "var(--bg-active)" : "transparent",
+              color:
+                activeTab?.kind === "graph"
+                  ? "var(--text-primary)"
+                  : "var(--text-secondary)",
+            }}
+          >
+            {activeTab?.kind === "graph" && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full"
+                style={{ backgroundColor: "var(--accent)" }}
+              />
+            )}
+            <Network className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{copy.sidebar.graph}</span>
+          </button>
+        </Tooltip>
+
         <div className="pt-1">
           <MiniCalendar />
         </div>
@@ -258,12 +293,53 @@ export function Sidebar({
       )}
 
       <div className="flex min-h-0 flex-1 flex-col pt-1">
-        <div className="flex items-center justify-between px-3 pb-1">
+        <div
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes("application/x-nyatat-node")) {
+              return;
+            }
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (!rootDropActive) setRootDropActive(true);
+          }}
+          onDragLeave={() => {
+            if (rootDropActive) setRootDropActive(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setRootDropActive(false);
+            const raw = e.dataTransfer.getData("application/x-nyatat-node");
+            if (!raw) return;
+            try {
+              const payload = JSON.parse(raw) as {
+                relPath: string;
+                isDir: boolean;
+              };
+              if (!payload.relPath || !payload.relPath.includes("/")) {
+                return;
+              }
+              void moveTreeNode(payload.relPath, "", payload.isDir);
+            } catch {
+              // Ignore malformed drag payload
+            }
+          }}
+          className="mx-1 flex items-center justify-between rounded-md px-2 py-1 transition-colors"
+          style={{
+            backgroundColor: rootDropActive
+              ? "var(--accent-soft)"
+              : "transparent",
+            boxShadow: rootDropActive
+              ? "inset 0 0 0 1px var(--accent)"
+              : undefined,
+          }}
+        >
           <span
             className="text-[11px] font-semibold tracking-wider uppercase"
-            style={{ color: "var(--text-secondary)" }}
+            style={{
+              color: rootDropActive ? "var(--accent)" : "var(--text-secondary)",
+            }}
           >
-            {copy.sidebar.files}
+            {rootDropActive ? copy.sidebar.dropToMoveRoot : copy.sidebar.files}
           </span>
           <div className="flex items-center gap-0.5">
             <Tooltip

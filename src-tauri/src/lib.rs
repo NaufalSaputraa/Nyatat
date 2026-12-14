@@ -344,6 +344,7 @@ pub fn run() {
             commands::search::search_notes,
             commands::search::get_backlinks,
             commands::search::resolve_wikilink,
+            commands::search::get_workspace_graph,
             commands::snapshots::list_snapshots,
             commands::snapshots::diff_snapshot,
             commands::snapshots::restore_snapshot,

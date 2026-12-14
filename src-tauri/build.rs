@@ -31,6 +31,7 @@ fn main() {
                 "search_notes",
                 "get_backlinks",
                 "resolve_wikilink",
+                "get_workspace_graph",
                 "list_snapshots",
                 "diff_snapshot",
                 "restore_snapshot",

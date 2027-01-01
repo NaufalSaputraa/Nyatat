@@ -1138,16 +1138,16 @@ fn default_home_dir() -> PathBuf {
 
 fn print_help() {
     eprintln!(
-        "nyatat — Unified CLI & MCP server for Nyatat\n\n\
+        "nyatat-cli — Unified CLI & MCP server for Nyatat\n\n\
 USAGE:\n\
-  nyatat mcp [--workspace <path>]\n\
-  nyatat setup [--workspace <path>] [--binary <path>] [--install-rule] [--json]\n\
-  nyatat import-basic-memory [--source <path>] [--workspace <path>] [--target-folder <folder>] [--overwrite] [--json]\n\
-  nyatat search <query> [--tag <t>] [--status <s>] [--limit <n>] [--workspace <path>] [--json]\n\
-  nyatat read <relPath> [--workspace <path>] [--json]\n\
-  nyatat write <relPath> [--folder <f>] [--title <t>] [--content <c> | --stdin] [--workspace <path>] [--json]\n\
-  nyatat tree [--folder <f>] [--workspace <path>] [--json]\n\
-  nyatat tasks [--workspace <path>] [--json]\n\n\
+  nyatat-cli mcp [--workspace <path>]\n\
+  nyatat-cli setup [--workspace <path>] [--binary <path>] [--install-rule] [--json]\n\
+  nyatat-cli import-basic-memory [--source <path>] [--workspace <path>] [--target-folder <folder>] [--overwrite] [--json]\n\
+  nyatat-cli search <query> [--tag <t>] [--status <s>] [--limit <n>] [--workspace <path>] [--json]\n\
+  nyatat-cli read <relPath> [--workspace <path>] [--json]\n\
+  nyatat-cli write <relPath> [--folder <f>] [--title <t>] [--content <c> | --stdin] [--workspace <path>] [--json]\n\
+  nyatat-cli tree [--folder <f>] [--workspace <path>] [--json]\n\
+  nyatat-cli tasks [--workspace <path>] [--json]\n\n\
 Workspace resolution: --workspace -> NYATAT_WORKSPACE -> <OS Config Dir>/nyatat/app.json (lastWorkspace)."
     );
 }

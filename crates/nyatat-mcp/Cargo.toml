@@ -12,7 +12,7 @@ name = "nyatat-mcp"
 path = "src/main.rs"
 
 [[bin]]
-name = "nyatat"
+name = "nyatat-cli"
 path = "src/bin/nyatat.rs"
 
 [dependencies]

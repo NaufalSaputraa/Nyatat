@@ -45,6 +45,9 @@ fn main() {
                 "git_status",
                 "git_init_repo",
                 "git_sync",
+                "get_mcp_integration_status",
+                "connect_antigravity_mcp",
+                "import_basic_memory",
             ]),
         ),
     )

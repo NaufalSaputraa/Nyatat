@@ -22,9 +22,9 @@ fn default_home_dir(app: &tauri::AppHandle) -> PathBuf {
 
 fn resolve_nyatat_cli_binary(home_dir: &std::path::Path) -> PathBuf {
     let bin_name = if cfg!(windows) {
-        "nyatat.exe"
+        "nyatat-cli.exe"
     } else {
-        "nyatat"
+        "nyatat-cli"
     };
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {

@@ -54,6 +54,9 @@
     "allow-ai-parse-smart-input",
     "allow-git-status",
     "allow-git-init-repo",
-    "allow-git-sync"
+    "allow-git-sync",
+    "allow-get-mcp-integration-status",
+    "allow-connect-antigravity-mcp",
+    "allow-import-basic-memory"
   ]
 }

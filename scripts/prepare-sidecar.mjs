@@ -18,7 +18,7 @@ if (!hostLine) {
 const triple = hostLine.slice("host:".length).trim();
 const ext = process.platform === "win32" ? ".exe" : "";
 
-const cargoArgs = ["build", "-p", "nyatat-mcp", "--bin", "nyatat"];
+const cargoArgs = ["build", "-p", "nyatat-mcp", "--bin", "nyatat-cli"];
 if (!isDebug) {
   cargoArgs.push("--release");
 }
@@ -30,9 +30,14 @@ const metaRaw = execSync("cargo metadata --no-deps --format-version 1", {
   encoding: "utf8",
 });
 const targetDir = JSON.parse(metaRaw).target_directory;
-const srcBin = path.join(targetDir, profile, `nyatat${ext}`);
+const srcBin = path.join(targetDir, profile, `nyatat-cli${ext}`);
 const destDir = path.join(rootDir, "src-tauri", "binaries");
-const destBin = path.join(destDir, `nyatat-${triple}${ext}`);
+const destBin = path.join(destDir, `nyatat-cli-${triple}${ext}`);
+const staleBin = path.join(destDir, `nyatat-${triple}${ext}`);
+
+if (fs.existsSync(staleBin)) {
+  fs.rmSync(staleBin, { force: true });
+}
 
 if (!fs.existsSync(srcBin)) {
   throw new Error(`Expected built binary not found at: ${srcBin}`);

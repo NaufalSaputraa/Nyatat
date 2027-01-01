@@ -27,7 +27,7 @@
     "active": true,
     "targets": "all",
     "externalBin": [
-      "binaries/nyatat"
+      "binaries/nyatat-cli"
     ],
     "windows": {
       "nsis": {

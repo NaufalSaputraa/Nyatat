@@ -37,10 +37,15 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - if: matrix.os == 'ubuntu-latest'
         name: Install Linux Tauri dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Prepare nyatat sidecar
+        run: node scripts/prepare-sidecar.mjs --debug
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings

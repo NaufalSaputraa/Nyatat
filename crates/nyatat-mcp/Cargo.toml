@@ -3,6 +3,18 @@ name = "nyatat-mcp"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "nyatat_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nyatat-mcp"
+path = "src/main.rs"
+
+[[bin]]
+name = "nyatat"
+path = "src/bin/nyatat.rs"
+
 [dependencies]
 nyatat-core = { path = "../nyatat-core" }
 serde = { version = "1", features = ["derive"] }

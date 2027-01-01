@@ -358,6 +358,9 @@ pub fn run() {
             commands::git::git_status,
             commands::git::git_init_repo,
             commands::git::git_sync,
+            commands::integrations::get_mcp_integration_status,
+            commands::integrations::connect_antigravity_mcp,
+            commands::integrations::import_basic_memory,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyatat application");

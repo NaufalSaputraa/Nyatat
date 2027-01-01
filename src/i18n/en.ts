@@ -548,6 +548,21 @@ export const en = {
     refresh: "Refresh",
     close: "Close",
   },
+  mcpIntegration: {
+    title: "MCP & Memory (Antigravity)",
+    connected: "Connected",
+    notConnected: "Not connected",
+    installRule: "Install auto-memory rule",
+    connect: "Connect to Antigravity",
+    reconnect: "Reconnect",
+    connecting: "Connecting...",
+    ruleInstalled: "Auto-memory rule active",
+    importBasicMemory: "Import Basic Memory",
+    importing: "Importing...",
+    importSuccess: "Imported {imported} notes ({skipped} skipped) into {folder}/",
+    importError: "Import failed",
+    connectError: "Failed to configure MCP",
+  },
 } as const;
 
 export interface Translations {
@@ -1081,5 +1096,20 @@ export interface Translations {
     syncing: string;
     refresh: string;
     close: string;
+  };
+  mcpIntegration: {
+    title: string;
+    connected: string;
+    notConnected: string;
+    installRule: string;
+    connect: string;
+    reconnect: string;
+    connecting: string;
+    ruleInstalled: string;
+    importBasicMemory: string;
+    importing: string;
+    importSuccess: string;
+    importError: string;
+    connectError: string;
   };
 }

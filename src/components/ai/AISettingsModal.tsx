@@ -17,6 +17,7 @@ import { useAiStore } from "../../stores/aiStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import type { AiProvider } from "../../types/ipc";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
+import { McpIntegrationSection } from "./McpIntegrationSection";
 
 export interface AISettingsModalProps {
   isOpen: boolean;
@@ -712,6 +713,7 @@ export function AISettingsModal({ isOpen, onClose }: AISettingsModalProps) {
             </div>
           </div>
         </form>
+        <McpIntegrationSection copy={copy} />
       </div>
     </div>
   );

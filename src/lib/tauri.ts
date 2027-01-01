@@ -409,6 +409,50 @@ export async function exportDiagnosticsBundle(destPath: string): Promise<void> {
   return invoke<void>("export_diagnostics_bundle", { destPath });
 }
 
+export interface McpIntegrationStatus {
+  connected: boolean;
+  configPath: string;
+  binaryPath: string | null;
+  configuredWorkspace: string | null;
+  ruleInstalled: boolean;
+  rulePath: string;
+  basicMemoryPath: string | null;
+}
+
+export interface BasicMemoryImportResult {
+  sourcePath: string;
+  targetFolder: string;
+  imported: number;
+  skipped: number;
+  errors: string[];
+}
+
+export async function getMcpIntegrationStatus(): Promise<McpIntegrationStatus> {
+  return invoke<McpIntegrationStatus>("get_mcp_integration_status");
+}
+
+export async function connectAntigravityMcp(
+  useActiveWorkspace: boolean,
+  installRule: boolean
+): Promise<McpIntegrationStatus> {
+  return invoke<McpIntegrationStatus>("connect_antigravity_mcp", {
+    useActiveWorkspace,
+    installRule,
+  });
+}
+
+export async function importBasicMemory(
+  sourcePath: string | null,
+  targetFolder: string,
+  overwrite: boolean
+): Promise<BasicMemoryImportResult> {
+  return invoke<BasicMemoryImportResult>("import_basic_memory", {
+    sourcePath,
+    targetFolder,
+    overwrite,
+  });
+}
+
 export async function pickWorkspaceDirectory(): Promise<string | null> {
   if (!isTauriRuntime()) {
     return null;

@@ -376,12 +376,11 @@ describe("Phase 3 Task 5: ExternalConflictBanner, NotionImportModal & Diagnostic
 
     // Pick .zip via dialog.open
     fireEvent.click(screen.getByRole("button", { name: /choose.*\.zip|browse/i }));
+    const zipInput = screen.getByLabelText(/notion.*\.zip|zip file/i) as HTMLInputElement;
     await waitFor(() => {
       expect(dialog.open).toHaveBeenCalledTimes(1);
+      expect(zipInput.value).toBe("D:\\Exports\\notion.zip");
     });
-
-    const zipInput = screen.getByLabelText(/notion.*\.zip|zip file/i) as HTMLInputElement;
-    expect(zipInput.value).toBe("D:\\Exports\\notion.zip");
 
     const folderInput = screen.getByLabelText(/target folder/i) as HTMLInputElement;
     expect(folderInput.value).toBe("Imported/Notion");
